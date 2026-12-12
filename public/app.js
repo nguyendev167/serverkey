@@ -309,30 +309,71 @@ async function sharing() {
   shell(`<div class="grid"><section class="card stack"><div class="eyebrow">Link nhận key</div><h2>${esc(brand)}</h2><div><div class="section-heading"><h3>Link chia sẻ</h3><span class="pill ${seller.sharing ? 'active' : ''}">${seller.sharing ? 'Đang bật' : 'Đang tắt'}</span></div>${copyField(url)}</div>${url ? `<a class="text-link" href="${esc(seller.sharePath)}">Mở trang nhận key →</a>` : ''}<p class="fieldnote">Người dùng đi qua dịch vụ vượt link, rồi quay về trang này để nhận key. Mỗi lượt hoàn tất cấp một key.</p></section>
     <section class="card stack"><div class="section-heading"><h2>Kết nối lấy key</h2><span class="pill ${config.ready ? 'active' : ''}">${config.ready ? 'Đã cấu hình API' : 'Chưa cấu hình API'}</span></div>
     <form id="sharing" class="stack">${feedback}
-    ${field('Dịch vụ', '<input value="API rút gọn link · GET JSON" readonly>')}
-    ${field('URL API', `<input name="endpoint" type="url" maxlength="2048" value="${esc(config.endpoint)}" placeholder="https://dich-vu.example/api?api={token}&url={url}"><span class="fieldnote">Dùng URL trong tài liệu dịch vụ. Hai biến {token} và {url} được máy chủ thay thế khi tạo link.</span>`)}
-    <div class="field"><label class="field-label" for="api-token">Token API</label><div class="fieldbox">${ico('shield')}<input id="api-token" name="token" type="password" maxlength="4096" autocomplete="off" placeholder="${config.hasToken ? 'Đã lưu token. Để trống để giữ token hiện tại' : 'Nhập token API của dịch vụ'}"><button type="button" class="eye" data-eye aria-label="Hiện token API" aria-pressed="false">${ico('eye')}</button></div></div>
-    ${config.hasToken ? '<label class="row"><input type="checkbox" name="clearToken"> Xóa token đã lưu</label>' : ''}
-    ${field('Trường JSON chứa link',`<input name="responsePath" value="${esc(config.responsePath)}" maxlength="128" required placeholder="shortenedUrl"><span class="fieldnote">Ví dụ shortenedUrl hoặc data.url, theo phản hồi JSON của dịch vụ.</span>`)}
+    <div class="field"><label class="field-label" for="shortener-service">Dịch vụ</label><div class="service-picker"><select id="shortener-service" name="serviceId">${options(config.services.map(service=>[service.id,service.name]),config.selectedService)}</select><button type="button" id="new-service" class="secondary">+ Thêm</button></div><a id="service-website" class="text-link" target="_blank" rel="noopener noreferrer">Trang dịch vụ ↗</a></div>
+    <div class="field"><label class="field-label" for="api-token">Token API</label><div class="fieldbox">${ico('shield')}<input id="api-token" name="token" type="password" maxlength="4096" autocomplete="off"><button type="button" class="eye" data-eye aria-label="Hiện token API" aria-pressed="false">${ico('eye')}</button></div></div>
+    <label id="clear-token-label" class="row"><input type="checkbox" name="clearToken"> Xóa token đã lưu</label>
     ${field('Key dùng được (giờ)',`<input type="number" name="hours" min="1" max="8760" value="${seller.hours}" required>`)}
     <label class="row"><input type="checkbox" name="enabled" ${seller.sharing ? 'checked' : ''}> Bật link nhận key</label>
     <p class="fieldnote">Token được lưu ở máy chủ. Thời hạn key bắt đầu từ lần kích hoạt đầu tiên.</p>
     <button class="button" type="submit">Lưu cấu hình</button></form>
-    <button type="button" id="test-shortener" class="secondary" ${config.ready ? '' : 'disabled'}>Kiểm tra cấu hình đã lưu</button><div id="connection-result" class="feedback" role="status"></div></section></div>`);
-  bindForm('#sharing', async data => {
-    await api('sharing', {
-      enabled:data.has('enabled'), hours:Number(data.get('hours')),
-      shortener:{ endpoint:data.get('endpoint'), token:data.get('token'), responsePath:data.get('responsePath'), clearToken:data.has('clearToken') }
+    <button type="button" id="test-shortener" class="secondary">Kiểm tra cấu hình đã lưu</button><div id="connection-result" class="feedback" role="status"></div></section></div>
+    <dialog id="service-dialog"><form id="add-service" class="stack"><div class="split"><h2>Thêm dịch vụ vượt link</h2><button id="close-service" class="icon-button" type="button" aria-label="Đóng thêm dịch vụ">${ico('close')}</button></div>${feedback}
+      ${field('Tên dịch vụ','<input name="name" required minlength="2" maxlength="64" placeholder="Tên website">')}
+      ${field('Địa chỉ website','<input name="website" type="url" required maxlength="2048" placeholder="https://example.com">')}
+      <p class="fieldnote">Hỗ trợ dịch vụ dùng API GET trả JSON. Cấu hình /api được tạo tự động từ địa chỉ website.</p>
+      <details><summary>API nâng cao</summary><div class="stack service-advanced">${field('URL API tùy chỉnh','<input name="endpoint" type="url" maxlength="2048" placeholder="https://example.com/api?api={token}&url={url}"><span class="fieldnote">Để trống nếu dịch vụ dùng cấu hình /api thông thường.</span>')}</div></details>
+      <button type="submit" class="button">Thêm dịch vụ</button></form></dialog>`);
+  const select = $('#shortener-service'), token = $('#api-token'), testButton = $('#test-shortener');
+  let selected = config.selectedService;
+  function showService() {
+    const service = config.services.find(item=>item.id===select.value);
+    const savedToken = config.hasToken && select.value===config.selectedService;
+    if (selected!==select.value) token.value='';
+    selected=select.value;
+    token.placeholder=savedToken ? 'Đã lưu token. Để trống để giữ token hiện tại' : 'Nhập token API của dịch vụ';
+    $('#clear-token-label').hidden=!savedToken;
+    $('[name=clearToken]').checked=false;
+    const website=$('#service-website');
+    website.hidden=!service?.website;
+    if (service?.website) website.href=service.website;
+    testButton.disabled=!config.ready || select.value!==config.selectedService;
+    report($('#connection-result'),'');
+  }
+  select.onchange=showService;
+  showService();
+  const dialog=$('#service-dialog');
+  $('#new-service').onclick=()=>dialog.showModal();
+  $('#close-service').onclick=()=>dialog.close();
+  bindForm('#add-service',async(data,form)=>{
+    const service=await api('shortener/services',Object.fromEntries(data));
+    if (!config.services.some(item=>item.id===service.id)) {
+      config.services.push(service);
+      const option=document.createElement('option');
+      option.value=service.id;
+      option.textContent=service.name;
+      select.append(option);
+    }
+    select.value=service.id;
+    showService();
+    form.reset();
+    dialog.close();
+    select.focus();
+    toast('Đã thêm dịch vụ '+service.name+'. Nhập token rồi lưu cấu hình.');
+  });
+  bindForm('#sharing',async data=>{
+    await api('sharing',{
+      enabled:data.has('enabled'),hours:Number(data.get('hours')),
+      shortener:{serviceId:data.get('serviceId'),token:data.get('token'),clearToken:data.has('clearToken')}
     });
     await refresh(); await sharing(); toast('Đã lưu cấu hình.');
   });
-  $('#test-shortener').onclick = async event => {
-    const button = event.currentTarget;
-    button.disabled = true;
-    report($('#connection-result'), 'Đang kiểm tra kết nối…', true);
-    try { await api('shortener/test', {}); report($('#connection-result'), 'API đã trả về link hợp lệ.', true); }
-    catch (error) { report($('#connection-result'), error.message); }
-    finally { button.disabled = false; }
+  testButton.onclick=async event=>{
+    const button=event.currentTarget;
+    button.disabled=true;
+    report($('#connection-result'),'Đang kiểm tra kết nối…',true);
+    try {await api('shortener/test',{});report($('#connection-result'),'API đã trả về link hợp lệ.',true);}
+    catch(error){report($('#connection-result'),error.message);}
+    finally{button.disabled=false;}
   };
 }
 

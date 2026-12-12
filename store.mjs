@@ -3,12 +3,13 @@ import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { VUOTLINK } from './providers.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 export const directory = resolve(process.env.KEY_CENTER_DATA || join(root, 'data'));
 mkdirSync(directory, { recursive: true });
 export const db = new DatabaseSync(join(directory, 'seller.sqlite'));
-db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
 
 const activitySchema = `
   CREATE TABLE daily_activity (
@@ -53,6 +54,35 @@ const schema = `
   );
   CREATE INDEX keys_created ON keys(user_id, created DESC);
 `;
+function migrateShortenerServices() {
+  db.exec(`
+    CREATE TABLE shortener_services (
+      id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+      name TEXT NOT NULL, website TEXT NOT NULL, endpoint TEXT NOT NULL,
+      response_path TEXT NOT NULL
+    );
+    CREATE INDEX shortener_service_owner ON shortener_services(user_id);
+    CREATE UNIQUE INDEX shortener_service_identity ON shortener_services(user_id,name,website,endpoint,response_path);
+    ALTER TABLE shortener_config ADD COLUMN service_id TEXT NOT NULL DEFAULT 'vuotlink';
+    ALTER TABLE claim_flows ADD COLUMN config_key TEXT;
+  `);
+  const insert = db.prepare('INSERT INTO shortener_services(id,user_id,name,website,endpoint,response_path) VALUES (?,?,?,?,?,?)');
+  const select = db.prepare('UPDATE shortener_config SET service_id = ? WHERE user_id = ?');
+  for (const config of db.prepare('SELECT * FROM shortener_config').all()) {
+    if (config.endpoint === VUOTLINK.endpoint && config.response_path === VUOTLINK.responsePath) continue;
+    if (!config.endpoint && !config.token) continue;
+    let name = 'Dịch vụ đã lưu', website = '';
+    try {
+      const url = new URL(config.endpoint);
+      name = url.hostname;
+      website = url.origin;
+    } catch {}
+    const id = randomUUID();
+    insert.run(id, config.user_id, name, website, config.endpoint, config.response_path);
+    select.run(id, config.user_id);
+  }
+}
+
 export function transaction(work) {
   db.exec('BEGIN IMMEDIATE');
   try { const result = work(); db.exec('COMMIT'); return result; }
@@ -66,6 +96,7 @@ if (db.prepare('PRAGMA user_version').get().user_version === 0) {
     db.exec("VACUUM INTO '" + backupPath.replaceAll("'", "''") + "'");
   }
   transaction(() => {
+    if (db.prepare('PRAGMA user_version').get().user_version !== 0) return;
     if (legacy) {
       db.exec('ALTER TABLE keys RENAME TO legacy_keys; ALTER TABLE sessions RENAME TO legacy_sessions; DROP INDEX IF EXISTS keys_created;');
     }
@@ -87,17 +118,21 @@ if (db.prepare('PRAGMA user_version').get().user_version === 0) {
       db.exec('DROP TABLE legacy_sessions; DROP TABLE legacy_keys; DROP TABLE seller;');
     }
     db.exec(activitySchema);
-    db.exec('PRAGMA user_version = 3');
+    migrateShortenerServices();
+    db.exec('PRAGMA user_version = 4');
   });
 }
 const version = db.prepare('PRAGMA user_version').get().user_version;
-if (version === 1 || version === 2) {
-  const backupPath = join(directory, 'seller.before-statistics-' + randomUUID() + '.sqlite');
+if (version >= 1 && version <= 3) {
+  const prefix = version <= 2 ? 'seller.before-statistics-' : 'seller.before-shortener-services-';
+  const backupPath = join(directory, prefix + randomUUID() + '.sqlite');
   db.exec("VACUUM INTO '" + backupPath.replaceAll("'", "''") + "'");
   transaction(() => {
+    if (db.prepare('PRAGMA user_version').get().user_version === 4) return;
     if (version === 1) db.exec('ALTER TABLE users ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1));');
-    db.exec(activitySchema);
-    db.exec('PRAGMA user_version = 3;');
+    if (version <= 2) db.exec(activitySchema);
+    migrateShortenerServices();
+    db.exec('PRAGMA user_version = 4;');
   });
 }
 

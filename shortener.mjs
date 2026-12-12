@@ -2,6 +2,8 @@ import https from 'node:https';
 import { lookup } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
 import { db } from './store.mjs';
+import { randomUUID } from 'node:crypto';
+import { VUOTLINK } from './providers.mjs';
 
 const blocked = new BlockList();
 for (const [address, prefix] of [
@@ -19,36 +21,101 @@ globalIPv6.addSubnet('2000::',3,'ipv6');
 function failure(message, status = 400) {
   return Object.assign(new Error(message), { status });
 }
-export function shortenerSettings(userId) {
-  const config = db.prepare('SELECT * FROM shortener_config WHERE user_id = ?').get(userId);
-  return { endpoint:config?.endpoint || '', responsePath:config?.response_path || 'shortenedUrl',
-    hasToken:Boolean(config?.token), ready:Boolean(config?.endpoint && config?.token) };
+function serviceFor(userId, id) {
+  if (id === VUOTLINK.id) return VUOTLINK;
+  const service = db.prepare('SELECT id,name,website,endpoint,response_path AS responsePath FROM shortener_services WHERE id=? AND user_id=?').get(id,userId);
+  if (!service) throw failure('Không tìm thấy dịch vụ đã chọn.',404);
+  return service;
 }
-export function saveShortener(userId, data) {
-  if (typeof data.endpoint !== 'string' || data.endpoint.length > 2048 ||
-      typeof data.responsePath !== 'string' || data.responsePath.length > 128 ||
-      typeof data.token !== 'string' || data.token.length > 4096 ||
-      (data.clearToken !== undefined && typeof data.clearToken !== 'boolean')) throw failure('Cấu hình API không hợp lệ.');
-  const previous = db.prepare('SELECT token FROM shortener_config WHERE user_id = ?').get(userId);
-  const endpoint = data.endpoint.trim(), responsePath = data.responsePath.trim();
-  const token = data.clearToken ? '' : data.token || previous?.token || '';
-  if (endpoint) {
-    let url;
-    try { url = new URL(endpoint.replaceAll('{token}', 'example').replaceAll('{url}', 'https%3A%2F%2Fexample.com')); }
-    catch { throw failure('URL API không hợp lệ.'); }
-    if (url.protocol !== 'https:' || url.username || url.password || url.hash ||
-        !endpoint.includes('{token}') || !endpoint.includes('{url}')) {
-      throw failure('URL API cần dùng HTTPS và chứa hai biến {token}, {url}.');
-    }
-    const literal = endpoint.replaceAll('{token}', '').replaceAll('{url}', '');
-    if (token && (literal.includes(token) || literal.includes(encodeURIComponent(token)))) {
-      throw failure('Đặt {token} trong URL API và nhập token ở ô riêng.');
-    }
+
+function validateEndpoint(endpoint) {
+  let url;
+  try { url = new URL(endpoint.replaceAll('{token}','example').replaceAll('{url}','https%3A%2F%2Fexample.com')); }
+  catch { throw failure('URL API không hợp lệ.'); }
+  if (url.protocol !== 'https:' || url.username || url.password || url.hash ||
+      !endpoint.includes('{token}') || !endpoint.includes('{url}')) {
+    throw failure('URL API cần dùng HTTPS và chứa hai biến {token}, {url}.');
   }
-  if (!responsePath || responsePath.split('.').some(part => !part)) throw failure('Nhập trường JSON chứa link, ví dụ shortenedUrl hoặc data.url.');
-  db.prepare('INSERT INTO shortener_config(user_id, endpoint, token, response_path) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET endpoint=excluded.endpoint, token=excluded.token, response_path=excluded.response_path')
-    .run(userId, endpoint, token, responsePath);
 }
+
+export function shortenerSettings(userId) {
+  const config = db.prepare('SELECT * FROM shortener_config WHERE user_id=?').get(userId);
+  const custom = db.prepare('SELECT id,name,website FROM shortener_services WHERE user_id=? ORDER BY name,id').all(userId);
+  const selectedService = config?.service_id || VUOTLINK.id;
+  const service = serviceFor(userId,selectedService);
+  return {
+    selectedService,
+    services:[{id:VUOTLINK.id,name:VUOTLINK.name,website:VUOTLINK.website},...custom],
+    endpoint:config?.endpoint ?? service.endpoint,
+    responsePath:config?.response_path ?? service.responsePath,
+    hasToken:Boolean(config?.token),
+    ready:Boolean(config?.endpoint && config?.token)
+  };
+}
+
+export function addShortenerService(userId, data) {
+  if (typeof data.name !== 'string' || data.name.trim().length < 2 || data.name.length > 64 ||
+      typeof data.website !== 'string' || data.website.length > 2048 ||
+      (data.endpoint !== undefined && (typeof data.endpoint !== 'string' || data.endpoint.length > 2048))) {
+    throw failure('Tên hoặc địa chỉ dịch vụ không hợp lệ.');
+  }
+  let website;
+  try { website = new URL(data.website.trim()); }
+  catch { throw failure('Nhập địa chỉ website đầy đủ, ví dụ https://example.com.'); }
+  if (website.protocol !== 'https:' || website.username || website.password || website.search || website.hash) {
+    throw failure('Địa chỉ website cần dùng HTTPS, không chứa token hay tham số API.');
+  }
+  const base = website.href.endsWith('/') ? website.href : website.href+'/';
+  const endpoint = data.endpoint?.trim() || new URL('api',base).href+'?api={token}&url={url}';
+  validateEndpoint(endpoint);
+  const id = randomUUID();
+  db.prepare('INSERT INTO shortener_services(id,user_id,name,website,endpoint,response_path) VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,name,website,endpoint,response_path) DO NOTHING')
+    .run(id,userId,data.name.trim(),website.href,endpoint,'');
+  return db.prepare('SELECT id,name,website FROM shortener_services WHERE user_id=? AND name=? AND website=? AND endpoint=? AND response_path=?')
+    .get(userId,data.name.trim(),website.href,endpoint,'');
+}
+
+function legacyService(userId, endpoint, responsePath) {
+  if (endpoint === VUOTLINK.endpoint && responsePath === VUOTLINK.responsePath) return VUOTLINK;
+  const existing = db.prepare('SELECT id FROM shortener_services WHERE user_id=? AND endpoint=? AND response_path=?').get(userId,endpoint,responsePath);
+  if (existing) return serviceFor(userId,existing.id);
+  const id = randomUUID();
+  let name = 'Dịch vụ đã lưu', website = '';
+  if (endpoint) {
+    const url = new URL(endpoint);
+    name = url.hostname;
+    website = url.origin;
+  }
+  db.prepare('INSERT INTO shortener_services(id,user_id,name,website,endpoint,response_path) VALUES(?,?,?,?,?,?)')
+    .run(id,userId,name,website,endpoint,responsePath);
+  return {id,name,website,endpoint,responsePath};
+}
+
+export function saveShortener(userId, data) {
+  if (typeof data.token !== 'string' || data.token.length > 4096 ||
+      (data.clearToken !== undefined && typeof data.clearToken !== 'boolean')) throw failure('Cấu hình API không hợp lệ.');
+  const previous = db.prepare('SELECT token,service_id FROM shortener_config WHERE user_id=?').get(userId);
+  let service;
+  if (data.serviceId !== undefined) {
+    if (typeof data.serviceId !== 'string' || data.serviceId.length > 64) throw failure('Dịch vụ không hợp lệ.');
+    service = serviceFor(userId,data.serviceId);
+  } else {
+    if (typeof data.endpoint !== 'string' || data.endpoint.length > 2048 ||
+        typeof data.responsePath !== 'string' || data.responsePath.length > 128) throw failure('Cấu hình API không hợp lệ.');
+    const endpoint = data.endpoint.trim(), responsePath = data.responsePath.trim();
+    if (endpoint) validateEndpoint(endpoint);
+    if (!responsePath || responsePath.split('.').some(part=>!part)) throw failure('Cấu hình phản hồi API không hợp lệ.');
+    service = legacyService(userId,endpoint,responsePath);
+  }
+  const token = data.clearToken ? '' : data.token || (previous?.service_id === service.id ? previous.token : '');
+  const literal = service.endpoint.replaceAll('{token}','').replaceAll('{url}','');
+  if (token && token.length >= 16 && (literal.includes(token) || literal.includes(encodeURIComponent(token)))) {
+    throw failure('Đặt {token} trong URL API và nhập token ở ô riêng.');
+  }
+  db.prepare('INSERT INTO shortener_config(user_id,endpoint,token,response_path,service_id) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET endpoint=excluded.endpoint,token=excluded.token,response_path=excluded.response_path,service_id=excluded.service_id')
+    .run(userId,service.endpoint,token,service.responsePath,service.id);
+}
+
 export function isPublicAddress(address) {
   let family = isIP(address);
   if (family === 6) {
@@ -104,16 +171,55 @@ async function requestJson(url) {
   });
 }
 
+function responseField(response, path) {
+  let value = response;
+  for (const field of path.split('.')) {
+    value = value && typeof value === 'object' && Object.hasOwn(value,field) ? value[field] : undefined;
+  }
+  return value;
+}
+
+function linkIdentity(value) {
+  const url = new URL(value);
+  url.searchParams.sort();
+  return url.href;
+}
+
+function responseLink(response, path, destination) {
+  if (path) return responseField(response,path);
+  if (typeof response?.status === 'string' && ['error','fail','failed'].includes(response.status.toLowerCase())) {
+    throw failure('Dịch vụ chưa tạo được link. Kiểm tra token API.',502);
+  }
+  const paths = ['shortenedUrl','shortened_url','short_url','shorturl','url','link',
+    'data.shortenedUrl','data.shortened_url','data.short_url','data.url','data.link',
+    'result.shortenedUrl','result.url','result.link'];
+  const candidates = new Set();
+  const target = linkIdentity(destination);
+  for (const field of paths) {
+    const value = responseField(response,field);
+    if (typeof value !== 'string' || value.length > 8192) continue;
+    try {
+      const url = new URL(value);
+      if (['http:','https:'].includes(url.protocol) && linkIdentity(url.href) !== target) candidates.add(url.href);
+    } catch {}
+  }
+  if (candidates.size !== 1) {
+    throw failure(candidates.size ? 'API trả về nhiều link khác nhau. Cần kiểm tra tài liệu dịch vụ.' : 'API chưa trả về link rút gọn hợp lệ.',502);
+  }
+  return candidates.values().next().value;
+}
+
 export async function createShortLink(config, destination, transport = requestJson) {
   const url = new URL(config.endpoint.replaceAll('{token}', encodeURIComponent(config.token)).replaceAll('{url}', encodeURIComponent(destination)));
   const response = await transport(url);
-  let value = response;
-  for (const field of config.response_path.split('.')) {
-    value = value && typeof value === 'object' && Object.hasOwn(value, field) ? value[field] : undefined;
+  if (config.service_id === VUOTLINK.id && response?.status !== 'success') {
+    throw failure('VuotLink chưa tạo được link. Kiểm tra token API trong tài khoản VuotLink.',502);
   }
+  const value = responseLink(response,config.response_path,destination);
   if (typeof value !== 'string' || value.length > 8192) throw failure('Không tìm thấy link ở trường JSON đã cấu hình.', 502);
   let result;
   try { result = new URL(value); } catch { throw failure('API trả về link không hợp lệ.', 502); }
+  if (linkIdentity(result.href) === linkIdentity(destination)) throw failure('API trả lại URL đích thay vì link rút gọn.',502);
   if (!['http:', 'https:'].includes(result.protocol) || result.username || result.password) throw failure('API trả về link không hợp lệ.', 502);
   let path;
   try { path = decodeURIComponent(result.pathname); }

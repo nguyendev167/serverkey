@@ -1,6 +1,8 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, mkdir, readdir } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -9,7 +11,7 @@ process.env.KEY_CENTER_DATA = fixture;
 const { db, createUser, transaction } = await import('./store.mjs');
 const { insertKeys } = await import('./keys.mjs');
 const { MAX_KEY_LENGTH } = await import('./public/key-format.mjs');
-const { shortenerSettings, saveShortener, createShortLink, isPublicAddress } = await import('./shortener.mjs');
+const { shortenerSettings, saveShortener, createShortLink, isPublicAddress, addShortenerService } = await import('./shortener.mjs');
 const { startClaim, finishClaim, flowUser } = await import('./claim-flow.mjs');
 const { statistics, dayOf } = await import('./statistics.mjs');
 after(async () => { db.close(); await rm(fixture, { recursive:true, force:true, maxRetries:5, retryDelay:80 }); });
@@ -101,4 +103,98 @@ test('daily chart uses UTC+7 and counts the first activation of an older key', (
   assert.equal(result.daily.at(-1).activated,1);
   assert.equal(result.daily.reduce((sum,row)=>sum+row.activated,0),1);
   assert.equal(result.partialActivityHistory,true);
+});
+
+
+test('VuotLink preset needs only a token and follows its documented JSON contract', async () => {
+  const id = createUser('vuotlink-preset','fixture-password');
+  const initial = shortenerSettings(id);
+  assert.equal(initial.selectedService,'vuotlink');
+  assert.equal(initial.services[0].name,'VuotLink.pro');
+  assert.equal(initial.hasToken,false);
+  saveShortener(id,{serviceId:'vuotlink',token:'fixture-only-vuotlink-token'});
+  const stored = db.prepare('SELECT * FROM shortener_config WHERE user_id=?').get(id);
+  assert.equal(stored.endpoint,'https://vuotlink.pro/api?api={token}&url={url}');
+  assert.equal(stored.response_path,'shortenedUrl');
+  const result = await createShortLink(stored,'https://keys.example/get.php?ticket=example',async request=>{
+    assert.equal(request.origin,'https://vuotlink.pro');
+    assert.equal(request.pathname,'/api');
+    assert.equal(request.searchParams.get('api'),'fixture-only-vuotlink-token');
+    assert.equal(request.searchParams.get('url'),'https://keys.example/get.php?ticket=example');
+    assert.deepEqual([...request.searchParams.keys()],['api','url']);
+    return {status:'success',shortenedUrl:'https://1.1.1.1/short'};
+  });
+  assert.equal(result,'https://1.1.1.1/short');
+  await assert.rejects(createShortLink(stored,'https://keys.example/',async()=>({status:'error',message:'Invalid API call',shortenedUrl:''})),/VuotLink/);
+  assert.equal(JSON.stringify(shortenerSettings(id)).includes(stored.token),false);
+});
+
+test('custom services are idempotent, infer one result and isolate provider tokens', async () => {
+  const id = createUser('custom-services','fixture-password');
+  saveShortener(id,{serviceId:'vuotlink',token:'fixture-only-original-token'});
+  const service = addShortenerService(id,{name:'Other site',website:'https://other.example'});
+  assert.equal(addShortenerService(id,{name:'Other site',website:'https://other.example'}).id,service.id);
+  saveShortener(id,{serviceId:service.id,token:''});
+  assert.equal(shortenerSettings(id).hasToken,false);
+  saveShortener(id,{serviceId:service.id,token:'fixture-only-other-token'});
+  const config = db.prepare('SELECT * FROM shortener_config WHERE user_id=?').get(id);
+  assert.equal(config.endpoint,'https://other.example/api?api={token}&url={url}');
+  assert.equal(config.response_path,'');
+  const target='https://keys.example/get.php?s=account&ticket=example';
+  const result=await createShortLink(config,target,async()=>({url:target,data:{url:'https://1.1.1.1/short'}}));
+  assert.equal(result,'https://1.1.1.1/short');
+  await assert.rejects(createShortLink(config,target,async()=>({url:'https://1.1.1.1/a',link:'https://1.1.1.1/b'})),/nhiều link/);
+  await assert.rejects(createShortLink(config,target,async()=>({shortenedUrl:target})),/link rút gọn/);
+  saveShortener(id,{serviceId:'vuotlink',token:''});
+  assert.equal(shortenerSettings(id).hasToken,false);
+});
+
+test('version 3 migration keeps each stored token with its endpoint', async () => {
+  const builtinId=createUser('migration-vuotlink','fixture-password');
+  saveShortener(builtinId,{serviceId:'vuotlink',token:'fixture-migration-vuotlink-token'});
+  const customId=createUser('migration-custom','fixture-password');
+  saveShortener(customId,{endpoint:'https://custom.example/api?key={token}&target={url}',token:'fixture-migration-custom-token',responsePath:'data.link'});
+  const directory=join(fixture,'version3');
+  await mkdir(directory);
+  const filename=join(directory,'seller.sqlite');
+  db.exec("VACUUM INTO '"+filename.replaceAll("'","''")+"'");
+  const previous=new DatabaseSync(filename);
+  const before=previous.prepare('SELECT user_id,endpoint,token,response_path FROM shortener_config ORDER BY user_id').all();
+  previous.exec('DROP TABLE shortener_services; ALTER TABLE shortener_config DROP COLUMN service_id; ALTER TABLE claim_flows DROP COLUMN config_key; PRAGMA user_version=3;');
+  previous.close();
+  const upgrade=()=>spawnSync(process.execPath,['--input-type=module','-e','const {db}=await import(process.argv[1]);db.close();',new URL('./store.mjs',import.meta.url).href],{
+    env:{...process.env,KEY_CENTER_DATA:directory},encoding:'utf8',windowsHide:true
+  });
+  const result=upgrade();
+  assert.equal(result.status,0,result.stderr);
+  const migrated=new DatabaseSync(filename);
+  assert.equal(migrated.prepare('PRAGMA user_version').get().user_version,4);
+  assert.deepEqual(migrated.prepare('SELECT user_id,endpoint,token,response_path FROM shortener_config ORDER BY user_id').all(),before);
+  assert.equal(migrated.prepare('SELECT service_id FROM shortener_config WHERE user_id=?').get(builtinId).service_id,'vuotlink');
+  const custom=migrated.prepare('SELECT service_id FROM shortener_config WHERE user_id=?').get(customId).service_id;
+  assert.equal(migrated.prepare('SELECT user_id FROM shortener_services WHERE id=?').get(custom).user_id,customId);
+  migrated.close();
+  assert.equal((await readdir(directory)).filter(name=>name.startsWith('seller.before-shortener-services-')).length,1);
+  assert.equal(upgrade().status,0);
+  assert.equal((await readdir(directory)).filter(name=>name.startsWith('seller.before-shortener-services-')).length,1);
+});
+
+
+test('provider changes supersede pending work and late replies keep the new flow intact', async () => {
+  const seller=user('pending-provider');
+  const visitor='e'.repeat(64);
+  let completeOld;
+  const old=startClaim(seller,visitor,'https://keys.example',async()=>new Promise(resolve=>{completeOld=resolve;}));
+  saveShortener(seller.id,{serviceId:'vuotlink',token:'fixture-new-provider-token'});
+  let calls=0;
+  const shorten=async()=>{calls++;return 'https://1.1.1.1/new-provider';};
+  const current=await startClaim(seller,visitor,'https://keys.example',shorten);
+  assert.equal(current.url,'https://1.1.1.1/new-provider');
+  assert.deepEqual(await startClaim(seller,visitor,'https://keys.example',shorten),current);
+  assert.equal(calls,1);
+  const rejected=assert.rejects(old,/hết hiệu lực/);
+  completeOld('https://1.1.1.1/old-provider');
+  await rejected;
+  const flow=db.prepare('SELECT short_url FROM claim_flows WHERE user_id=? AND code IS NULL').get(seller.id);
+  assert.equal(flow.short_url,current.url);
 });

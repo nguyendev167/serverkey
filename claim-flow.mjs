@@ -23,12 +23,16 @@ export async function startClaim(user, visitor, origin, shorten = createShortLin
   if (!config?.endpoint || !config.token) throw failure('Seller chưa cấu hình dịch vụ vượt link.', 409);
   const binding = digest(visitor);
   db.prepare('DELETE FROM claim_flows WHERE expires <= ?').run(now());
-  const existing = db.prepare('SELECT short_url FROM claim_flows WHERE user_id = ? AND visitor = ? AND code IS NULL').get(user.id, binding);
-  if (existing?.short_url) return { url:existing.short_url };
-  if (existing) throw failure('Đang tạo link. Vui lòng chờ rồi thử lại.', 409);
+  const configKey = digest(JSON.stringify([config.service_id,config.endpoint,config.response_path,config.token,user.hours]));
+  const existing = db.prepare('SELECT id,short_url,config_key FROM claim_flows WHERE user_id = ? AND visitor = ? AND code IS NULL').get(user.id, binding);
+  if (existing?.config_key === configKey) {
+    if (existing.short_url) return { url:existing.short_url };
+    throw failure('Đang tạo link. Vui lòng chờ rồi thử lại.', 409);
+  }
   const ticket = randomBytes(32).toString('hex'), id = digest(ticket);
   transaction(() => {
-    db.prepare('INSERT INTO claim_flows(id,user_id,visitor,created,expires,hours) VALUES (?,?,?,?,?,?)').run(id, user.id, binding, now(), now() + FLOW_LIFETIME, user.hours);
+    if (existing) db.prepare('DELETE FROM claim_flows WHERE id=? AND code IS NULL').run(existing.id);
+    db.prepare('INSERT INTO claim_flows(id,user_id,visitor,created,expires,hours,config_key) VALUES (?,?,?,?,?,?,?)').run(id, user.id, binding, now(), now() + FLOW_LIFETIME, user.hours, configKey);
     recordActivity(user.id, 'started');
   });
   const destination = new URL('/get.php', origin);
@@ -37,7 +41,7 @@ export async function startClaim(user, visitor, origin, shorten = createShortLin
   try {
     const url = await shorten(config, destination.href);
     const updated = db.prepare('UPDATE claim_flows SET short_url = ? WHERE id = ? AND expires > ?').run(url, id, now());
-    if (!updated.changes) throw failure('Link đã hết hạn. Vui lòng bắt đầu lại.', 410);
+    if (!updated.changes) throw failure('Yêu cầu tạo link đã hết hiệu lực. Vui lòng bắt đầu lại.', 410);
     return { url };
   } catch (error) {
     transaction(() => {

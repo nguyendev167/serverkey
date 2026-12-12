@@ -7,7 +7,7 @@ import { db, transaction, passwordHash, createUser } from './store.mjs';
 import { MAX_KEY_LENGTH } from './public/key-format.mjs';
 import { insertKeys } from './keys.mjs';
 import { recordActivity, statistics, statisticsCsv } from './statistics.mjs';
-import { shortenerSettings, saveShortener, createShortLink } from './shortener.mjs';
+import { shortenerSettings, saveShortener, createShortLink, addShortenerService } from './shortener.mjs';
 import { flowUser, startClaim, finishClaim } from './claim-flow.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -253,9 +253,10 @@ async function api(req, res, url, data) {
   }
   if (route === 'GET /api/shortener') return shortenerSettings(owner.id);
   if (route === 'POST /api/shortener') {
-    saveShortener(owner.id, data);
+    transaction(() => saveShortener(owner.id, data));
     return shortenerSettings(owner.id);
   }
+  if (route === 'POST /api/shortener/services') return addShortenerService(owner.id,data);
   if (route === 'POST /api/shortener/test') {
     const config = get('SELECT * FROM shortener_config WHERE user_id = ?', owner.id);
     check(config?.endpoint && config.token, 'Lưu cấu hình URL API và token trước khi kiểm tra.');

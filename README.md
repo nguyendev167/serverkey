@@ -40,9 +40,11 @@ Lần đầu, danh sách key trống, số liệu bằng 0, link nhận key tắ
 
 ## Kết nối dịch vụ vượt link
 
-Trong **Link nhận key**, nhập URL API GET theo tài liệu dịch vụ, token và đường dẫn trường JSON chứa link rút gọn. Ví dụ mẫu URL là `https://service.example/api?api={token}&url={url}`, trường JSON là `shortenedUrl` hoặc `data.url`. Token và URL đích được mã hóa vào hai biến khi máy chủ gọi API.
+Trong **Link nhận key**, chọn **VuotLink.pro**, nhập token API rồi lưu cấu hình. URL API và phản hồi `shortenedUrl` được cấu hình sẵn theo tài liệu VuotLink. Bấm **Kiểm tra cấu hình đã lưu** để kiểm tra kết nối thực tế.
 
-Lưu cấu hình rồi bấm **Kiểm tra cấu hình đã lưu** để kiểm tra dịch vụ thực tế. Token được lưu trong SQLite, được giữ khi ô token để trống và chỉ bị xóa khi chọn ô xóa token. API cài đặt trả trạng thái đã lưu, API trang công khai chỉ trả thông tin hiển thị.
+Nút **+ Thêm** cho phép thêm dịch vụ GET JSON khác bằng tên và địa chỉ website. Cấu hình `/api?api={token}&url={url}` được tạo tự động. Dịch vụ có địa chỉ API khác có thể khai báo URL mẫu trong **API nâng cao** khi thêm. Các trường link phổ biến được nhận dạng tự động, phản hồi có nhiều link khác nhau sẽ được báo lỗi để tránh chọn nhầm URL đích.
+
+Token được lưu trong SQLite và chỉ được giữ khi lưu lại cùng dịch vụ. Chuyển sang dịch vụ khác yêu cầu nhập token của dịch vụ đó. Danh sách dịch vụ tùy chỉnh thuộc riêng từng tài khoản. Cấu hình API cũ được giữ khi nâng cấp, bản sao lưu mang tên `seller.before-shortener-services-*.sqlite`.
 
 Người dùng nhận link từ API, hoàn thành các bước của dịch vụ rồi quay về bằng cùng trình duyệt trong 60 phút. Mã quay về được ràng buộc với trình duyệt và chỉ cấp một key. Dịch vụ vượt link chịu trách nhiệm thực hiện nhiệm vụ và trả người dùng về URL đích. Bản này dùng API GET trả JSON, chưa có xác minh nhiệm vụ bằng webhook riêng của từng nhà cung cấp.
 

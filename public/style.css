@@ -110,6 +110,10 @@ input[type=color] { width: 56px; height: 38px; padding: 4px; border: 1px solid v
 .card p,.lead p { font-size: 13px }
 .section-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 17px }
 .section-heading a,.text-link { font-size: 13px; font-weight: 700 }
+.service-picker { display: flex; gap: 9px; min-width: 0 }
+.service-picker select { flex: 1 }
+.service-picker button { flex: none }
+.service-advanced { margin-top: 12px }
 .account-search { display: flex; align-items: center; gap: 8px; max-width: 100% }
 .account-search input { width: min(240px,55vw) !important }
 .lead { margin: 4px 0 6px }

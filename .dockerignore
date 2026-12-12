@@ -6,6 +6,7 @@
 !keys.mjs
 !statistics.mjs
 !shortener.mjs
+!providers.mjs
 !claim-flow.mjs
 !public/
 !public/**

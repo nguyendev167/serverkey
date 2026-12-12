@@ -68,6 +68,8 @@ test('admin-only provisioning, seller isolation, key lifecycle and account manag
   assert.equal(fresh.seller.logo, '');
   assert.equal(fresh.seller.sharePath, '');
   await request('claim', { id: '' }, 403);
+  const customService = await request('shortener/services', { name:'Custom site',website:'https://service.example' });
+  assert.equal((await request('shortener/services', { name:'Custom site',website:'https://service.example' })).id,customService.id);
 
   await request('create', { quantity: 0, hours: 24 }, 400);
   const { codes } = await request('create', { quantity: 22, hours: 24 });
@@ -83,6 +85,8 @@ test('admin-only provisioning, seller isolation, key lifecycle and account manag
   await request('create?user=' + secondUser.id, { quantity:1, hours:24 }, 403);
   await request('login', { username:'other-seller', password:'other-password' });
   const otherCookie = cookie;
+  assert.equal((await request('shortener')).services.some(service=>service.id===customService.id),false);
+  await request('shortener', { serviceId:customService.id,token:'other-fixture-token' },404);
   assert.equal((await request('state')).seller.role, 'seller');
   assert.equal((await request('keys')).total, 0);
   await request('revoke', { codes:[codes[0]] }, 404);
@@ -229,7 +233,7 @@ test('legacy database migrates with backup and preserves ownership and login', a
   assert.equal(result.status, 0, result.stderr);
   t.after(() => rm(dir, { recursive:true, force:true, maxRetries:5, retryDelay:80 }));
   const current = new DatabaseSync(file);
-  assert.equal(current.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.equal(current.prepare('PRAGMA user_version').get().user_version, 4);
   assert.deepEqual({ ...current.prepare('SELECT username, password_hash, role, brand, enabled FROM users').get() }, {
     username:'legacy-owner', password_hash:hash, role:'admin', brand:'Saved brand', enabled:1
   });

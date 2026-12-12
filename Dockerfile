@@ -7,7 +7,7 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 RUN mkdir /data && chown node:node /data
-COPY --chown=node:node server.mjs store.mjs admin.mjs keys.mjs statistics.mjs shortener.mjs claim-flow.mjs ./
+COPY --chown=node:node server.mjs store.mjs admin.mjs keys.mjs statistics.mjs shortener.mjs claim-flow.mjs providers.mjs ./
 COPY --chown=node:node public/ ./public/
 
 USER node
