@@ -1,0 +1,22 @@
+name: key-center
+
+services:
+  web:
+    build:
+      context: .
+    restart: unless-stopped
+    init: true
+    environment:
+      APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN in .env}
+    ports:
+      - "${BIND_ADDRESS:-0.0.0.0}:${WEB_PORT:-4173}:4173"
+    volumes:
+      - database:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  database:
