@@ -38,6 +38,7 @@ test('admin-only provisioning, seller isolation, key lifecycle and account manag
   }
   const account = { username: 'test-seller', password: 'local-test-password' };
   assert.equal((await request('state')).seller, null);
+  assert.equal((await fetch(origin+'/activate/')).status,404);
   await request('keys', null, 401);
   await request('setup', account, 403);
   await request('admin/users', account, 401);
@@ -75,12 +76,13 @@ test('admin-only provisioning, seller isolation, key lifecycle and account manag
   const { codes } = await request('create', { quantity: 22, hours: 24 });
   assert.equal(new Set(codes).size, 22);
   for (const code of codes) {
-    assert.match(code, /^TEST-SELLER-DAY-[A-Z0-9]{10}$/);
+    assert.match(code, /^TEST-SELLER-day-[A-Z0-9]{10}$/);
     assert.match(code.slice(-10), /[A-Z]/);
     assert.match(code.slice(-10), /[0-9]/);
   }
   assert.equal((await request('keys?page=2')).rows.length, 2);
   assert.equal((await request('keys?q=' + codes[0])).total, 1);
+  assert.equal((await request('keys?q=' + codes[0].toLowerCase())).total, 1);
   await request('keys?user=' + secondUser.id, null, 403);
   await request('create?user=' + secondUser.id, { quantity:1, hours:24 }, 403);
   await request('login', { username:'other-seller', password:'other-password' });
@@ -97,10 +99,16 @@ test('admin-only provisioning, seller isolation, key lifecycle and account manag
   assert.equal((await request('state')).seller.brand, '');
   assert.equal((await request('keys')).total, 22);
   let code = codes[0];
-  const first = await request('activate', { code, device: 'first-local-device' });
+  const unactivated=(await request('keys?q='+code)).rows[0];
+  assert.equal(unactivated.status,'new');
+  assert.equal(unactivated.activated,null);
+  assert.equal(unactivated.expires,null);
+  assert.equal(unactivated.bound,0);
+  const first = await request('activate', { code:code.toUpperCase(), device: 'first-local-device' });
+  assert.equal((await request('activate', { code:code.toLowerCase(), device:'first-local-device' })).expires,first.expires);
   await request('activate', { code, device: 'second-local-device' }, 409);
   assert.equal((await request('keys?status=active')).total, 1);
-  assert.equal((await request('reset', { code })).changed, true);
+  assert.equal((await request('reset', { code:code.toLowerCase() })).changed, true);
   assert.equal((await request('activate', { code, device: 'second-local-device' })).expires, first.expires);
   await request('unbind', { codes:[code] });
   assert.equal((await request('keys?q=' + code)).rows[0].bound, 0);
@@ -115,7 +123,10 @@ test('admin-only provisioning, seller isolation, key lifecycle and account manag
   const name = share.searchParams.get('s');
   assert.equal(name, account.username);
   assert.equal(share.pathname, '/get.php');
-  assert.equal((await request('share?s=' + name)).hours, 6);
+  const publicShare=await request('share?s=' + name);
+  assert.equal(publicShare.hours,6);
+  assert.equal(publicShare.pending,null);
+  assert.equal(publicShare.brand,account.username);
   await request('claim', { s:name }, 403);
   await request('start', { s:name }, 409);
   const apiConfig = { endpoint:'https://api.example.invalid/shorten?api={token}&url={url}', token:'fixture-only-api-token', responsePath:'shortenedUrl' };
@@ -140,7 +151,7 @@ test('admin-only provisioning, seller isolation, key lifecycle and account manag
   cookie = cookie.split(';').map(value=>value.trim()).filter(value=>!value.startsWith('kc_visitor=')).join('; ') + '; kc_visitor=' + visitor;
   assert.equal((await request('share?s='+name+'&ticket='+ticket)).hours,6);
   code = (await request('claim', { ticket })).code;
-  assert.match(code,/^TEST-SELLER-6H-[A-Z0-9]{10}$/);
+  assert.match(code,/^TEST-SELLER-6h-[A-Z0-9]{10}$/);
   assert.equal((await request('claim',{ticket})).code,code);
   assert.equal((await request('keys?source=link')).rows[0].code, code);
   assert.equal((await request('state')).stats.claims, 1);

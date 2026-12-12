@@ -444,48 +444,101 @@ function account() {
   });
 }
 
+function claimSuccess(share, code) {
+  setTitle('Lấy key thành công');
+  app.innerHTML = `<main class="auth-wrap"><section class="auth-card reward-card" aria-labelledby="reward-title">
+    <h1 id="reward-title">LẤY KEY THÀNH CÔNG</h1>
+    <img class="reward-logo" src="${esc(share.logo || '/logo.gif')}" alt="Logo ${esc(share.brand)}" width="64" height="64">
+    <h2>${esc(share.brand)}</h2>
+    <div class="reward-key"><span class="eyebrow">KEY CỦA BẠN</span><code tabindex="0" aria-label="Key của bạn">${esc(code)}</code></div>
+    <button type="button" class="button reward-copy" data-copy="${esc(code)}">${ico('copy')} Sao chép key</button>
+    <div class="reward-details"><span>${ico('clock')} ${esc(share.hours)} giờ</span><span>${ico('shield')} 1 thiết bị</span></div>
+  </section></main>`;
+  $('.reward-logo').onerror = event => {
+    if (event.target.getAttribute('src') !== '/logo.gif') event.target.src = '/logo.gif';
+  };
+}
+
+function resetPage() {
+  setTitle('Reset Key');
+  app.innerHTML = `<main class="auth-wrap"><section class="auth-card public-card"><header class="split"><div class="public-brand"><img src="/logo.gif" alt=""><span>TD MOD<b class="accent">.</b><small class="eyebrow">Key Center</small></span></div><div class="eyebrow public-mode"><i class="dot"></i> Reset Key</div></header>
+    <div class="public-head"><div class="key-emblem">${ico('key')}</div><h1>Reset <span>Key</span></h1><p>Đặt lại thiết bị mới. Thời hạn giữ nguyên.</p></div>
+    <form id="public-form" class="stack">${feedback}
+    ${field('Key của bạn', `<span class="fieldbox">${ico('key')}<input name="code" placeholder="Nhập key đang sử dụng" required maxlength="${MAX_KEY_LENGTH}" autocomplete="off" autocapitalize="characters" spellcheck="false"></span>`)}
+    <div class="note">${ico('clock')}Thời hạn sử dụng: &nbsp;<b class="accent">Giữ nguyên</b><br>&emsp;&emsp; Thiết bị cũ sẽ được gỡ.</div>
+    <button type="submit" class="button">Reset Key ${ico('arrow')}</button></form>
+    <footer class="auth-footer">KEY CENTER</footer><a class="underlink" href="/seller/">Về trang seller</a>
+  </section></main>`;
+  bindForm('#public-form', async (data, form, message) => {
+    const result = await api('reset', { code:data.get('code') || '' });
+    report(message, result.changed ? 'Đã gỡ thiết bị. Thời hạn key được giữ nguyên.' : 'Key hiện chưa gắn với thiết bị nào.', true);
+  });
+}
+
 async function publicPage() {
-  const reset = page === '/resetkey/', activate = page === '/activate/';
-  const receiving = !reset && !activate;
+  if (page === '/resetkey/') { resetPage(); return; }
   const ticket = params.get('ticket');
   const selector = params.has('s') ? { s:params.get('s') } : { id:params.get('id') || '' };
   const restartHref = '/get.php?' + new URLSearchParams(selector);
-  const title = reset ? 'Reset Key' : activate ? 'Kích hoạt key' : 'Nhận key';
-  let share, failure;
-  if (receiving) {
-    try { share = await api('share?' + params); }
-    catch (error) { failure = error.message; }
+  let share;
+  try { share = await api('share?' + params); }
+  catch (error) {
+    setTitle('Không thể nhận key');
+    app.innerHTML = `<main class="auth-wrap"><section class="auth-card stack"><h1>Không thể nhận key</h1><div class="feedback" role="alert">${esc(error.message)}</div>${ticket ? `<a class="button" href="${esc(restartHref)}">Bắt đầu lại</a>` : ''}</section></main>`;
+    return;
   }
-  setTitle(title);
-  app.innerHTML = `<main class="auth-wrap"><section class="auth-card public-card"><header class="split"><div class="public-brand"><img src="${esc(share?.logo || '/logo.gif')}" alt=""><span>${esc(share?.brand || 'TD MOD')}<b class="accent">.</b><small class="eyebrow">Key Center</small></span></div><div class="eyebrow public-mode"><i class="dot"></i> ${title}</div></header>
-    <div class="public-head"><div class="key-emblem">${ico('key')}</div><h1>${reset ? 'Reset <span>Key</span>' : esc(title)}</h1><p>${reset ? 'Đặt lại thiết bị mới. Thời hạn giữ nguyên.' : activate ? 'Kích hoạt key cho trình duyệt này.' : share ? 'Thời hạn sử dụng · ' + share.hours + ' giờ' : 'Link nhận key của seller'}</p></div>
-    ${failure ? `<div class="feedback">${esc(failure)}</div>${ticket ? `<a class="button" href="${esc(restartHref)}">Bắt đầu lại</a>` : ''}` : `<form id="public-form" class="stack">${feedback}
-    ${reset || activate ? field('Key của bạn', `<span class="fieldbox">${ico('key')}<input name="code" placeholder="Nhập key đang sử dụng" required maxlength="${MAX_KEY_LENGTH}" autocomplete="off" autocapitalize="characters" spellcheck="false"></span>`) : ''}
-    ${reset ? `<div class="note">${ico('clock')}Thời hạn sử dụng: &nbsp;<b class="accent">Giữ nguyên</b><br>&emsp;&emsp; Thiết bị cũ sẽ được gỡ.</div>` : ''}
-    ${receiving ? `<div class="note">${ticket ? 'Bạn đã quay về từ dịch vụ vượt link. Bấm nhận key để hoàn tất.' : share.ready ? 'Hoàn thành các bước của dịch vụ vượt link rồi quay về bằng cùng trình duyệt. Link có hiệu lực 60 phút.' : 'Seller chưa cấu hình dịch vụ vượt link. Vui lòng thử lại sau.'}</div>` : ''}
-    <button type="submit" class="button" ${receiving && !ticket && !share.ready ? 'disabled' : ''}>${receiving && !ticket ? 'Bắt đầu vượt link' : title} ${ico('arrow')}</button></form><div class="stack" id="issued" hidden></div>`}
-    <footer class="auth-footer">KEY CENTER</footer><a class="underlink" href="/seller/">Về trang seller</a>
-    </section></main>`;
-  if (failure) return;
+  setTitle('Lấy key miễn phí');
+  app.innerHTML = `<main class="auth-wrap"><section class="auth-card reward-card claim-start-card" aria-labelledby="claim-title">
+    <h1 id="claim-title">${ticket ? 'ĐANG NHẬN KEY' : 'LẤY KEY MIỄN PHÍ'}</h1>
+    <img class="reward-logo" src="${esc(share.logo || '/logo.gif')}" alt="Logo ${esc(share.brand)}" width="64" height="64">
+    <h2>${esc(share.brand)}</h2>
+    <div class="reward-details"><span>${ico('clock')} ${esc(share.hours)} giờ sử dụng</span><span>${ico('shield')} Một thiết bị / key</span></div>
+    <form id="public-form" class="stack">${feedback}
+      <button type="submit" class="button" ${!ticket && !share.ready ? 'disabled' : ''}>${ticket ? 'Thử nhận key lại' : 'Bắt đầu lấy key'} ${ico('arrow')}</button>
+      ${!ticket ? '<button type="button" class="secondary" id="continue-claim" hidden>Tiếp tục lượt đang làm</button>' : ''}
+    </form>
+  </section></main>`;
+  $('.reward-logo').onerror = event => {
+    if (event.target.getAttribute('src') !== '/logo.gif') event.target.src = '/logo.gif';
+  };
+  let expiryTimer;
+  function showPending(pending) {
+    clearTimeout(expiryTimer);
+    const button = $('#continue-claim');
+    if (!button) return;
+    const remaining = pending ? pending.expires * 1000 - Date.now() : 0;
+    button.hidden = remaining <= 0;
+    if (remaining > 0) expiryTimer = setTimeout(() => { button.hidden = true; }, remaining);
+  }
   bindForm('#public-form', async (data, form, message) => {
-    const code = data.get('code') || '';
-    if (reset) {
-      const result = await api('reset', { code });
-      report(message, result.changed ? 'Đã gỡ thiết bị. Thời hạn key được giữ nguyên.' : 'Key hiện chưa gắn với thiết bị nào.', true);
-    } else if (activate) {
-      let device = localStorage.getItem('kc-device');
-      if (!device) { device = crypto.randomUUID(); localStorage.setItem('kc-device', device); }
-      const result = await api('activate', { code, device });
-      report(message, 'Đã kích hoạt. Hết hạn lúc ' + time(result.expires) + '.', true);
-    } else if (!ticket) {
+    if (!ticket) {
       const result = await api('start', selector);
+      showPending(result);
       location.assign(result.url);
     } else {
       const result = await api('claim', { ticket });
-      form.hidden = true;
-      const issued = $('#issued'); issued.hidden = false;
-      issued.innerHTML = `<div class="feedback ok">Đã cấp key mới.</div><div class="copy-field"><input aria-label="Key đã cấp" readonly value="${esc(result.code)}"><button class="secondary" data-copy="${esc(result.code)}">${ico('copy')} Sao chép</button></div><a class="button" href="/activate/">Kích hoạt key ${ico('arrow')}</a>`;
+      claimSuccess(share, result.code);
     }
+  });
+  if (ticket) { $('#public-form').requestSubmit(); return; }
+  if (!share.ready) report($('.feedback'), 'Seller chưa cấu hình dịch vụ vượt link. Vui lòng thử lại sau.');
+  showPending(share.pending);
+  $('#continue-claim').onclick = async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      share = await api('share?' + params);
+      showPending(share.pending);
+      if (share.pending) location.assign(share.pending.url);
+      else toast('Lượt cũ đã hết hạn. Bấm bắt đầu lấy key để tạo lượt mới.');
+    } catch (error) { toast(error.message); }
+    finally { button.disabled = false; }
+  };
+  window.addEventListener('pagehide', () => clearTimeout(expiryTimer));
+  window.addEventListener('pageshow', async event => {
+    if (!event.persisted) return;
+    try { share = await api('share?' + params); showPending(share.pending); }
+    catch { showPending(null); }
   });
 }
 async function refresh() {
@@ -573,7 +626,7 @@ async function adminUser() {
   app.querySelectorAll('[data-admin-revoke]').forEach(button => { button.onclick = () => keyAction(button, false); });
 }
 async function start() {
-  if (['/resetkey/','/getkey/','/get.php','/activate/'].includes(page)) { await publicPage(); return; }
+  if (['/resetkey/','/getkey/','/get.php'].includes(page)) { await publicPage(); return; }
   await refresh();
   if (!seller) {
     const login = adminMode ? '/admin/login.php' : '/seller/login.php';

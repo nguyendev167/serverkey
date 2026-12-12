@@ -12,7 +12,7 @@ const { db, createUser, transaction } = await import('./store.mjs');
 const { insertKeys } = await import('./keys.mjs');
 const { MAX_KEY_LENGTH } = await import('./public/key-format.mjs');
 const { shortenerSettings, saveShortener, createShortLink, isPublicAddress, addShortenerService } = await import('./shortener.mjs');
-const { startClaim, finishClaim, flowUser } = await import('./claim-flow.mjs');
+const { startClaim, finishClaim, flowUser, pendingClaim } = await import('./claim-flow.mjs');
 const { statistics, dayOf } = await import('./statistics.mjs');
 after(async () => { db.close(); await rm(fixture, { recursive:true, force:true, maxRetries:5, retryDelay:80 }); });
 const config = { endpoint:'https://shortener.example/api?api={token}&url={url}', token:'fixture-only-provider-token', responsePath:'data.url' };
@@ -25,7 +25,7 @@ function user(name) {
 
 test('key format covers supported durations, mixed suffixes and uppercase expansion', () => {
   const seller = user('Hnhmod');
-  for (const [hours, tag] of [[1,'1H'],[6,'6H'],[12,'12H'],[24,'DAY'],[72,'3DAY'],[168,'WEEK'],[720,'MON'],[744,'MON'],[8760,'365DAY']]) {
+  for (const [hours, tag] of [[1,'1h'],[6,'6h'],[12,'12h'],[24,'day'],[72,'3day'],[168,'week'],[720,'month'],[744,'month'],[8760,'365day']]) {
     const [code] = transaction(()=>insertKeys(seller,1,hours,'manual'));
     assert.match(code,new RegExp('^HNHMOD-'+tag+'-[A-Z0-9]{10}$'));
     assert.match(code.slice(-10),/[A-Z]/);
@@ -68,7 +68,10 @@ test('claim flow requires a browser-bound return, survives retries and preserves
     destination=new URL(url);
     return 'https://1.1.1.1/provider-link';
   });
-  assert.deepEqual(shortened,{url:'https://1.1.1.1/provider-link'});
+  assert.equal(shortened.url,'https://1.1.1.1/provider-link');
+  const initialFlow = db.prepare('SELECT created,expires FROM claim_flows WHERE user_id=?').get(seller.id);
+  assert.equal(shortened.expires,initialFlow.expires);
+  assert.equal(initialFlow.expires-initialFlow.created,900);
   assert.equal(destination.pathname,'/get.php');
   assert.equal(destination.searchParams.get('s'),'FlowSeller');
   const ticket=destination.searchParams.get('ticket');
@@ -80,8 +83,9 @@ test('claim flow requires a browser-bound return, survives retries and preserves
   assert.equal(flowUser(ticket,visitor).hours,24);
   const first=finishClaim(ticket,visitor), retry=finishClaim(ticket,visitor);
   assert.deepEqual(retry,first);
-  assert.match(first.code,/^FLOWSELLER-DAY-/);
-  assert.equal(db.prepare('SELECT hours FROM keys WHERE code=?').get(first.code).hours,24);
+  assert.match(first.code,/^FLOWSELLER-day-/);
+  assert.deepEqual({...db.prepare('SELECT hours,activated,expires,device FROM keys WHERE code=?').get(first.code)}, {hours:24,activated:null,expires:null,device:null});
+  assert.equal(pendingClaim(seller,visitor),null);
   assert.equal(db.prepare('SELECT count(*) AS n FROM keys WHERE user_id=?').get(seller.id).n,1);
   assert.equal(db.prepare("SELECT count FROM daily_activity WHERE user_id=? AND event='returned'").get(seller.id).count,1);
   await startClaim(seller,visitor,'https://keys.example',async(_config,url)=>{destination=new URL(url);return 'https://1.1.1.1/next';});
@@ -197,4 +201,51 @@ test('provider changes supersede pending work and late replies keep the new flow
   await rejected;
   const flow=db.prepare('SELECT short_url FROM claim_flows WHERE user_id=? AND code IS NULL').get(seller.id);
   assert.equal(flow.short_url,current.url);
+});
+
+
+test('unfinished tasks resume for the same browser without extending their expiry', async () => {
+  const seller=user('resume-task'), other=user('resume-other');
+  const visitor='a'.repeat(64);
+  let calls=0;
+  const shorten=async()=>{calls++;return 'https://1.1.1.1/task-'+calls;};
+  const first=await startClaim(seller,visitor,'https://keys.example',shorten);
+  assert.deepEqual(pendingClaim(seller,visitor),first);
+  assert.equal(pendingClaim(seller,''),null);
+  assert.equal(pendingClaim(seller,'b'.repeat(64)),null);
+  assert.equal(pendingClaim(other,visitor),null);
+  const expires=first.expires-120;
+  db.prepare('UPDATE claim_flows SET expires=? WHERE user_id=?').run(expires,seller.id);
+  assert.deepEqual(await startClaim(seller,visitor,'https://keys.example',shorten),{...first,expires});
+  assert.deepEqual(pendingClaim(seller,visitor),{...first,expires});
+  assert.equal(calls,1);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM keys WHERE user_id=?').get(seller.id).n,0);
+  saveShortener(seller.id,{serviceId:'vuotlink',token:'fixture-resume-new-token'});
+  assert.equal(pendingClaim(seller,visitor),null);
+  const next=await startClaim(seller,visitor,'https://keys.example',shorten);
+  assert.equal(calls,2);
+  assert.notEqual(next.url,first.url);
+  assert.deepEqual(pendingClaim(seller,visitor),next);
+});
+
+test('15-minute limit also expires old hour-long links and rejects late provider replies', async () => {
+  const seller=user('expired-task'), visitor='f'.repeat(64);
+  let destination;
+  await startClaim(seller,visitor,'https://keys.example',async(_config,url)=>{destination=new URL(url);return 'https://1.1.1.1/legacy-task';});
+  const now=Math.floor(Date.now()/1000);
+  db.prepare('UPDATE claim_flows SET created=?,expires=? WHERE user_id=?').run(now-900,now+2700,seller.id);
+  assert.equal(pendingClaim(seller,visitor),null);
+  assert.equal(flowUser(destination.searchParams.get('ticket'),visitor),null);
+  assert.throws(()=>finishClaim(destination.searchParams.get('ticket'),visitor),/vượt link/);
+  let completeOld;
+  const old=startClaim(seller,visitor,'https://keys.example',async()=>new Promise(resolve=>{completeOld=resolve;}));
+  db.prepare('UPDATE claim_flows SET created=?,expires=? WHERE user_id=?').run(now-900,now+2700,seller.id);
+  const next=await startClaim(seller,visitor,'https://keys.example',async()=> 'https://1.1.1.1/new-task');
+  const rejected=assert.rejects(old,/hết hiệu lực/);
+  completeOld('https://1.1.1.1/late-task');
+  await rejected;
+  assert.deepEqual(pendingClaim(seller,visitor),next);
+  const flow=db.prepare('SELECT created,expires FROM claim_flows WHERE user_id=?').get(seller.id);
+  assert.equal(flow.expires-flow.created,900);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM keys WHERE user_id=?').get(seller.id).n,0);
 });

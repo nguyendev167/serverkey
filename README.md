@@ -29,8 +29,8 @@ Khi nâng cấp từ bản một tài khoản, hệ thống sao lưu SQLite trư
 - Tổng quan hiển thị số liệu từ cơ sở dữ liệu cục bộ.
 - Mục Key hỗ trợ tạo, tìm, lọc, phân trang, sao chép, gỡ thiết bị và thu hồi từng key hoặc nhiều key.
 - Mục Link nhận key tạo link dạng `/get.php?s=TENTAIKHOAN`. Người dùng bắt đầu vượt link qua dịch vụ đã cấu hình và quay về bằng cùng trình duyệt để nhận key. Mỗi lượt cấp một key, các lần thử lại cùng lượt trả về key đó.
-- Key mới có dạng `TENTAIKHOAN-DAY-ABC123XYZ9`, `TENTAIKHOAN-WEEK-ABC123XYZ9` hoặc `TENTAIKHOAN-MON-ABC123XYZ9`. Tiền tố là tên tài khoản viết hoa, đuôi có 10 ký tự ngẫu nhiên, gồm chữ hoa và số. Các thời hạn khác dùng nhãn như `6H` hoặc `3DAY`. Key cũ tiếp tục được tra cứu bình thường.
-- Người dùng có thể kích hoạt key trong trình duyệt tại `/activate/`. Mỗi key gắn với một mã thiết bị của trình duyệt. Xóa dữ liệu trình duyệt sẽ thay mã này.
+- Key mới có dạng `TENTAIKHOAN-day-ABC123XYZ9`, `TENTAIKHOAN-week-ABC123XYZ9` hoặc `TENTAIKHOAN-month-ABC123XYZ9`. Tiền tố là tên tài khoản viết hoa, phần thời hạn viết thường; đuôi có 10 ký tự ngẫu nhiên, gồm chữ hoa và số. Các thời hạn khác dùng nhãn như `6h` hoặc `3day`. Key cũ tiếp tục được tra cứu bình thường.
+- Sau khi vượt link, trang tự hiện màn **Lấy key thành công** với thương hiệu, key và nút sao chép. Trang web không kích hoạt hay gắn thiết bị; thời hạn chỉ bắt đầu khi client xác thực lần đầu qua `POST /api/activate`. Trang kích hoạt bằng trình duyệt đã được bỏ.
 - Trang `/resetkey/` gỡ liên kết thiết bị và giữ nguyên thời điểm hết hạn. Key đã thu hồi hoặc hết hạn không thể kích hoạt lại.
 - Giao diện menu cho phép đặt tên, logo và màu, xem trước rồi lưu. Tài khoản cho phép đổi mật khẩu và đăng xuất.
 - Trang admin có thống kê key toàn hệ thống và theo tài khoản, tìm tài khoản và xem danh sách key. Admin có thể thêm tài khoản seller, sửa tên đăng nhập, thương hiệu, màu, logo, thời hạn key và trạng thái link, đặt lại mật khẩu, khóa/mở tài khoản, thu hồi key và gỡ thiết bị. Các danh sách có phân trang.
@@ -46,7 +46,7 @@ Nút **+ Thêm** cho phép thêm dịch vụ GET JSON khác bằng tên và đ�
 
 Token được lưu trong SQLite và chỉ được giữ khi lưu lại cùng dịch vụ. Chuyển sang dịch vụ khác yêu cầu nhập token của dịch vụ đó. Danh sách dịch vụ tùy chỉnh thuộc riêng từng tài khoản. Cấu hình API cũ được giữ khi nâng cấp, bản sao lưu mang tên `seller.before-shortener-services-*.sqlite`.
 
-Người dùng nhận link từ API, hoàn thành các bước của dịch vụ rồi quay về bằng cùng trình duyệt trong 60 phút. Mã quay về được ràng buộc với trình duyệt và chỉ cấp một key. Dịch vụ vượt link chịu trách nhiệm thực hiện nhiệm vụ và trả người dùng về URL đích. Bản này dùng API GET trả JSON, chưa có xác minh nhiệm vụ bằng webhook riêng của từng nhà cung cấp.
+Người dùng nhận link từ API, hoàn thành các bước của dịch vụ rồi quay về bằng cùng trình duyệt trong 15 phút. Nếu thoát sớm, link đang dở được hiện dưới nút bắt đầu để tiếp tục trong thời gian còn lại; thao tác tiếp tục không gia hạn lượt. Mã quay về được ràng buộc với trình duyệt và chỉ cấp một key. Dịch vụ vượt link chịu trách nhiệm thực hiện nhiệm vụ và trả người dùng về URL đích. Bản này dùng API GET trả JSON, chưa có xác minh nhiệm vụ bằng webhook riêng của từng nhà cung cấp.
 
 ## Thống kê
 

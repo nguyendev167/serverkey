@@ -12,7 +12,7 @@ function randomSuffix() {
 
 // The owning workflow wraps key insertion and its other writes in one transaction.
 export function insertKeys(user, quantity, hours, source) {
-  const prefix = user.username.toUpperCase() + '-' + durationTag(hours).toUpperCase() + '-';
+  const prefix = user.username.toUpperCase() + '-' + durationTag(hours) + '-';
   const insert = db.prepare('INSERT INTO keys(code, user_id, hours, source, created) VALUES (?, ?, ?, ?, unixepoch()) ON CONFLICT(code) DO NOTHING');
   return Array.from({ length: quantity }, () => {
     let code;

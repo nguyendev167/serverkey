@@ -4,11 +4,11 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, transaction, passwordHash, createUser } from './store.mjs';
-import { MAX_KEY_LENGTH } from './public/key-format.mjs';
+import { MAX_KEY_LENGTH, keyLookupCandidates } from './public/key-format.mjs';
 import { insertKeys } from './keys.mjs';
 import { recordActivity, statistics, statisticsCsv } from './statistics.mjs';
 import { shortenerSettings, saveShortener, createShortLink, addShortenerService } from './shortener.mjs';
-import { flowUser, startClaim, finishClaim } from './claim-flow.mjs';
+import { flowUser, pendingClaim, startClaim, finishClaim } from './claim-flow.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 4173);
@@ -81,7 +81,7 @@ function lookupSharedUser(params, data = {}) {
 function listKeys(userId, params) {
   const where = ['user_id = ?'], values = [userId];
   const query = (params.get('q') || '').trim().toUpperCase();
-  if (query) { where.push('instr(code, ?) > 0'); values.push(query); }
+  if (query) { where.push('instr(upper(code), ?) > 0'); values.push(query); }
   if (params.get('source')) { where.push('source = ?'); values.push(params.get('source')); }
   if (params.get('status')) { where.push(statusSQL + ' = ?'); values.push(params.get('status')); }
   const filter = where.length ? ' WHERE ' + where.join(' AND ') : '';
@@ -157,15 +157,20 @@ async function api(req, res, url, data) {
     const ticket = url.searchParams.get('ticket');
     const shared = ticket ? flowUser(ticket, visitorId(req, res)) : lookupSharedUser(url.searchParams, data);
     check(shared, 'Link nhận key chưa bật hoặc đã hết hiệu lực.', 404);
-    if (req.method === 'GET') return { brand: shared.brand || 'Seller', logo: shared.logo, hours: shared.hours, ready:shortenerSettings(shared.id).ready };
+    if (req.method === 'GET') return { brand: shared.brand || shared.username, logo: shared.logo, hours: shared.hours, ready:shortenerSettings(shared.id).ready, pending:pendingClaim(shared, visitorId(req, res)) };
     const origin = publicUrl?.origin || url.origin;
     return startClaim(shared, visitorId(req, res, true), origin);
   }
   if (route === 'POST /api/reset' || route === 'POST /api/activate') {
-    const code = string(data.code, MAX_KEY_LENGTH).trim().toUpperCase();
-    const key = get('SELECT *, ' + statusSQL + ' AS status FROM keys WHERE code = ?', code);
+    const submitted = string(data.code, MAX_KEY_LENGTH);
+    let key;
+    for (const candidate of keyLookupCandidates(submitted)) {
+      key = get('SELECT *, ' + statusSQL + ' AS status FROM keys WHERE code = ?', candidate);
+      if (key) break;
+    }
     check(key && !['revoked', 'expired'].includes(key.status), 'Key không tồn tại, đã hết hạn hoặc đã bị thu hồi.', 404);
     check(get('SELECT 1 FROM users WHERE id = ? AND enabled = 1', key.user_id), 'Tài khoản cấp key đang bị khóa.', 403);
+    const code = key.code;
     if (route === 'POST /api/reset') {
       run('UPDATE keys SET device = NULL WHERE code = ?', code);
       return { changed: Boolean(key.device), expires: key.expires };
@@ -309,7 +314,7 @@ const assets = new Map([
   ['/app.js', 'text/javascript; charset=utf-8'], ['/key-format.mjs', 'text/javascript; charset=utf-8'],
   ['/style.css', 'text/css; charset=utf-8'], ['/logo.gif', 'image/gif']
 ]);
-const pages = new Set(['/', '/seller/', '/seller/index.php', '/seller/login.php', '/admin/', '/admin/index.php', '/admin/login.php', '/resetkey/', '/getkey/', '/get.php', '/activate/']);
+const pages = new Set(['/', '/seller/', '/seller/index.php', '/seller/login.php', '/admin/', '/admin/index.php', '/admin/login.php', '/resetkey/', '/getkey/', '/get.php']);
 function json(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(data));
