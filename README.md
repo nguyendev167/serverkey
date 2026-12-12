@@ -38,6 +38,10 @@ Khi nâng cấp từ bản một tài khoản, hệ thống sao lưu SQLite trư
 
 Lần đầu, danh sách key trống, số liệu bằng 0, link nhận key tắt, thời hạn tạo key mặc định 24 giờ và chưa đặt thương hiệu riêng. Hệ thống xác thực ứng dụng khách của trang gốc chưa được tích hợp.
 
+## API xác thực key cho client
+
+Xem [hướng dẫn sử dụng API](API-CLIENT.md) để gửi key, mã cài đặt, đọc kết quả và xử lý lỗi.
+
 ## Kết nối dịch vụ vượt link
 
 Trong **Link nhận key**, chọn **VuotLink.pro**, nhập token API rồi lưu cấu hình. URL API và phản hồi `shortenedUrl` được cấu hình sẵn theo tài liệu VuotLink. Bấm **Kiểm tra cấu hình đã lưu** để kiểm tra kết nối thực tế.
