@@ -1,3 +1,5 @@
+import { MAX_KEY_LENGTH } from '/key-format.mjs';
+
 const app = document.querySelector('#app');
 const params = new URLSearchParams(location.search);
 const page = location.pathname;
@@ -7,10 +9,10 @@ const sections = {
   overview: ['Tổng quan', 'grid'], keys: ['Key', 'key'], getkey: ['Link nhận key', 'link'],
   branding: ['Giao diện menu', 'palette'], account: ['Tài khoản', 'user']
 };
-const titles = { overview: 'Tổng quan', keys: 'Quản lý key', getkey: 'Link lấy key', branding: 'Thương hiệu menu', account: 'Tài khoản' };
+const titles = { overview: 'Tổng quan', keys: 'Quản lý key', getkey: 'Link lấy key', branding: 'Thương hiệu menu', account: 'Tài khoản', stats:'Thống kê của tôi' };
 const statusNames = { new: 'Chưa kích hoạt', active: 'Đang dùng', expired: 'Hết hạn', revoked: 'Đã thu hồi' };
 const durationNames = { 1: '1 giờ', 6: '6 giờ', 12: '12 giờ', 24: '1 ngày · 24 giờ', 72: '3 ngày · 72 giờ', 168: '7 ngày · 168 giờ', 720: '30 ngày · 720 giờ', 744: '31 ngày · 744 giờ' };
-const tab = Object.hasOwn(sections, params.get('tab')) ? params.get('tab') : 'overview';
+const tab = Object.hasOwn(titles, params.get('tab')) ? params.get('tab') : 'overview';
 const icons = {
   arrow:'<path d="M5 12h14m-7-7 7 7-7 7"/>', user:'<circle cx="12" cy="7.5" r="4"/><path d="M3.5 21a8.5 8.5 0 0 1 17 0"/>',
   shield:'<path d="m12 2 8 3.5v6.2c0 4.5-3.4 8.1-8 10.3-4.6-2.2-8-5.8-8-10.3V5.5z"/>',
@@ -142,8 +144,106 @@ function overview() {
     <section class="card"><div class="section-heading"><h2>Link nhận key của bạn</h2><a href="${sellerUrl('getkey')}">Cài đặt</a></div>${copyField(shareUrl())}</section>
     <div class="caption"><span><i class="dot"></i> ${esc(brand)} · Dữ liệu tại ${time(Date.now()/1000)}</span><a href="${sellerUrl('keys')}">Quản lý key</a></div>
     <section class="stats" aria-label="Thống kê key">${metrics.map(([label,id,color]) => `<a class="stat ${color}" href="${sellerUrl('keys')}${id === 'total' ? '' : '&status=' + id}">${label}<b>${number(state.stats[id])}</b></a>`).join('')}</section>
-    <section class="card task"><div><div class="eyebrow">Nhiệm vụ / 7 ngày</div><h2>${number(state.stats.claims)} key đã nhận</h2><p>Qua link nhận key của seller</p></div><a class="text-link" href="${sellerUrl('keys')}&source=link">Xem thống kê →</a></section>`);
+    <section class="card task"><div><div class="eyebrow">Nhiệm vụ / 7 ngày</div><h2>${number(state.stats.claims)} key đã nhận</h2><p>Qua link nhận key của seller</p></div><a class="text-link" href="${sellerUrl('stats')}">Xem thống kê →</a></section>`);
 }
+async function statisticsPage() {
+  const days = Number(params.get('days') || 30);
+  const result = await api('statistics?days=' + days);
+  const summary = result.summary, activity = result.activity;
+  const metrics = [
+    ['Tổng key',summary.total,'','key'], ['Đang sử dụng',summary.active,'green','shield'],
+    ['Chưa kích hoạt',summary.new,'blue','clock'], ['Đã hết hạn',summary.expired,'amber','clock'],
+    ['Đã thu hồi',summary.revoked,'rose','shield'], ['Kiểm tra gần đây',result.recentChecks,'green','grid']
+  ];
+  const activities = [
+    ['Lượt mở trang',activity.opened,'link'], ['Lượt bắt đầu',activity.started,'arrow'],
+    ['Lượt quay về',activity.returned,'shield'], ['Key đã nhận',activity.claimed,'key'],
+    ['Lỗi tạo link',activity.errors,'shield'], ['Tỷ lệ nhận key',activity.rate + '%','grid']
+  ];
+  shell(`<form class="toolbar stats-filter" action="/seller/index.php"><input type="hidden" name="tab" value="stats">
+    ${field('Khoảng thời gian',`<select name="days">${options([[7,'7 ngày gần nhất'],[30,'30 ngày gần nhất'],[90,'90 ngày gần nhất']],days)}</select>`)}
+    <button type="submit" class="secondary">Áp dụng</button><a class="secondary" href="/api/statistics.csv?days=${days}">Xuất CSV ↗</a></form>
+    <section class="stats six-stats" aria-label="Trạng thái key hiện tại">${metrics.map(([label,value,color,icon])=>`<div class="stat ${color}"><div class="split"><span>${label}</span>${ico(icon)}</div><b>${number(value)}</b></div>`).join('')}</section>
+    <section class="card chart-card"><div class="section-heading"><div><div class="eyebrow">Hoạt động theo ngày</div><h2>Cấp key & kích hoạt</h2></div><div class="chart-legend" aria-label="Chọn dữ liệu biểu đồ">
+      <label><input type="checkbox" data-series="created" checked><i class="legend-dot created"></i>Key tạo</label>
+      <label><input type="checkbox" data-series="activated" checked><i class="legend-dot activated"></i>Kích hoạt</label>
+      <label><input type="checkbox" data-series="claimed" checked><i class="legend-dot claimed"></i>Key nhiệm vụ</label>
+    </div></div><div class="chart-wrap"><canvas id="activity-chart" tabindex="0" role="img" aria-label="Biểu đồ cấp key và kích hoạt theo ngày. Dùng phím mũi tên để xem từng ngày."></canvas><output id="chart-tooltip" class="chart-tooltip" hidden></output></div>
+    <p class="fieldnote">Thời gian UTC+7 · Kích hoạt chỉ tính lần đầu. Kiểm tra gần đây tính trong ngày hiện tại. Các thẻ trạng thái tính toàn bộ key hiện có.</p>
+    <details class="chart-data"><summary>Xem dữ liệu theo ngày</summary><div class="table-wrap"><table><thead><tr><th>Ngày</th><th>Key tạo</th><th>Kích hoạt</th><th>Key nhiệm vụ</th></tr></thead><tbody>${result.daily.map(row=>`<tr><td>${esc(row.day)}</td><td>${number(row.created)}</td><td>${number(row.activated)}</td><td>${number(row.claimed)}</td></tr>`).join('')}</tbody></table></div></details>
+    </section><section class="stats six-stats" aria-label="Thống kê nhận key">${activities.map(([label,value,icon])=>`<div class="stat ${label === 'Lỗi tạo link' ? 'rose' : ''}"><div class="split"><span>${label}</span>${ico(icon)}</div><b>${typeof value === 'number' ? number(value) : esc(value)}</b></div>`).join('')}</section>
+    <p class="fieldnote">Lượt quay về tính khi key được cấp thành công sau bước vượt link.${result.partialActivityHistory ? ' Bộ đếm lượt mở trang, bắt đầu, quay về, lỗi và kiểm tra được ghi từ ' + time(result.trackingSince) + '.' : ''}</p>`);
+  drawStatisticsChart(result.daily);
+}
+
+function drawStatisticsChart(daily) {
+  const canvas = $('#activity-chart'), tooltip = $('#chart-tooltip');
+  const colors = { created:'#8bb4ff', activated:'#26d3a2', claimed:'#f3bf65' };
+  const labels = { created:'Key tạo', activated:'Kích hoạt', claimed:'Key nhiệm vụ' };
+  const controls = [...app.querySelectorAll('[data-series]')];
+  let width, height, left, top, bottom, plotWidth, plotHeight, selectedDay = -1;
+  function draw() {
+    const ratio = devicePixelRatio || 1;
+    width = canvas.clientWidth; height = canvas.clientHeight;
+    if (!width || !height) return;
+    canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(ratio,0,0,ratio,0,0);
+    left = 45; top = 18; bottom = height - 36; plotWidth = width - left - 12; plotHeight = bottom - top;
+    const enabled = controls.filter(input=>input.checked).map(input=>input.dataset.series);
+    const peak = Math.max(1, ...daily.flatMap(row=>enabled.map(key=>row[key])));
+    const maximum = Math.ceil(peak / 4) * 4;
+    ctx.font = '11px system-ui'; ctx.lineWidth = 1;
+    for (let i=0; i<=4; i++) {
+      const y = bottom - plotHeight * i / 4;
+      ctx.strokeStyle = '#b9c9e077'; ctx.setLineDash([3,6]);
+      ctx.beginPath(); ctx.moveTo(left,y); ctx.lineTo(width-12,y); ctx.stroke();
+      ctx.fillStyle = '#a9c0dc'; ctx.textAlign = 'right'; ctx.fillText(number(maximum*i/4),left-10,y+4);
+    }
+    ctx.setLineDash([]);
+    const step = plotWidth / daily.length;
+    const barWidth = Math.max(.7, Math.min(11,step*.31));
+    for (const [i,row] of daily.entries()) {
+      const center = left + step*(i+.5);
+      for (const [key,offset] of [['created',-barWidth],['claimed',0]]) {
+        if (!enabled.includes(key) || !row[key]) continue;
+        const h = row[key]/maximum*plotHeight;
+        ctx.fillStyle = colors[key]; ctx.fillRect(center+offset,bottom-h,barWidth*.88,h);
+      }
+    }
+    if (enabled.includes('activated')) {
+      ctx.strokeStyle = colors.activated; ctx.lineWidth = 2.5; ctx.beginPath();
+      daily.forEach((row,i)=>{
+        const x=left+step*(i+.5), y=bottom-row.activated/maximum*plotHeight;
+        if (i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+      }); ctx.stroke();
+    }
+    const every = Math.max(1,Math.ceil(daily.length / Math.max(2,Math.floor(plotWidth/95))));
+    ctx.fillStyle='#a9c0dc'; ctx.textAlign='center';
+    daily.forEach((row,i)=>{
+      if (i%every===0 || i===daily.length-1) ctx.fillText(row.day.slice(8)+'/'+row.day.slice(5,7),left+step*(i+.5),height-10);
+    });
+  }
+  function show(index) {
+    selectedDay = Math.max(0,Math.min(daily.length-1,index));
+    const row=daily[selectedDay], x=left+plotWidth/daily.length*(selectedDay+.5);
+    tooltip.innerHTML = `<strong>${esc(row.day)}</strong>${Object.entries(labels).map(([key,label])=>`<span>${label} <b>${number(row[key])}</b></span>`).join('')}`;
+    tooltip.hidden=false;
+    tooltip.style.left=Math.max(8,Math.min(width-190,x+12))+'px';
+    tooltip.style.top='24px';
+  }
+  canvas.addEventListener('pointermove',event=>show(Math.floor((event.offsetX-left)/plotWidth*daily.length)));
+  canvas.addEventListener('pointerleave',()=>{tooltip.hidden=true;});
+  canvas.addEventListener('keydown',event=>{
+    if (event.key==='ArrowRight' || event.key==='ArrowLeft') {
+      event.preventDefault(); show(selectedDay+(event.key==='ArrowRight'?1:-1));
+    }
+  });
+  canvas.addEventListener('blur',()=>{tooltip.hidden=true;});
+  controls.forEach(input=>input.addEventListener('change',draw));
+  new ResizeObserver(draw).observe(canvas);
+}
+
 function confirmAction(title, message, action) {
   const dialog = document.createElement('dialog');
   dialog.innerHTML = `<form method="dialog" class="stack"><h2>${esc(title)}</h2><p>${esc(message)}</p><div class="row"><button class="secondary" value="cancel" autofocus>Hủy</button><button class="danger" value="ok">${esc(action)}</button></div></form>`;
@@ -203,19 +303,37 @@ async function keys() {
   if (location.hash === '#create') $('#create').scrollIntoView();
 }
 
-function sharing() {
+async function sharing() {
+  const config = await api('shortener');
   const url = shareUrl();
-  shell(`<div class="grid"><section class="card stack"><div class="eyebrow">Link nhận key</div><h2>${esc(brand)}</h2><div><div class="section-heading"><h3>Link chia sẻ</h3><span class="pill ${seller.sharing ? 'active' : ''}">${seller.sharing ? 'Đang bật' : 'Đang tắt'}</span></div>${copyField(url)}</div>${url ? `<a class="text-link" href="${esc(seller.sharePath)}">Mở trang nhận key →</a>` : ''}</section>
-    <section class="card stack"><h2>Kết nối lấy key</h2><form id="sharing" class="stack">${feedback}
-    ${field('Dịch vụ','<input value="Link trực tiếp · trên máy này" readonly>')}
+  shell(`<div class="grid"><section class="card stack"><div class="eyebrow">Link nhận key</div><h2>${esc(brand)}</h2><div><div class="section-heading"><h3>Link chia sẻ</h3><span class="pill ${seller.sharing ? 'active' : ''}">${seller.sharing ? 'Đang bật' : 'Đang tắt'}</span></div>${copyField(url)}</div>${url ? `<a class="text-link" href="${esc(seller.sharePath)}">Mở trang nhận key →</a>` : ''}<p class="fieldnote">Người dùng đi qua dịch vụ vượt link, rồi quay về trang này để nhận key. Mỗi lượt hoàn tất cấp một key.</p></section>
+    <section class="card stack"><div class="section-heading"><h2>Kết nối lấy key</h2><span class="pill ${config.ready ? 'active' : ''}">${config.ready ? 'Đã cấu hình API' : 'Chưa cấu hình API'}</span></div>
+    <form id="sharing" class="stack">${feedback}
+    ${field('Dịch vụ', '<input value="API rút gọn link · GET JSON" readonly>')}
+    ${field('URL API', `<input name="endpoint" type="url" maxlength="2048" value="${esc(config.endpoint)}" placeholder="https://dich-vu.example/api?api={token}&url={url}"><span class="fieldnote">Dùng URL trong tài liệu dịch vụ. Hai biến {token} và {url} được máy chủ thay thế khi tạo link.</span>`)}
+    <div class="field"><label class="field-label" for="api-token">Token API</label><div class="fieldbox">${ico('shield')}<input id="api-token" name="token" type="password" maxlength="4096" autocomplete="off" placeholder="${config.hasToken ? 'Đã lưu token. Để trống để giữ token hiện tại' : 'Nhập token API của dịch vụ'}"><button type="button" class="eye" data-eye aria-label="Hiện token API" aria-pressed="false">${ico('eye')}</button></div></div>
+    ${config.hasToken ? '<label class="row"><input type="checkbox" name="clearToken"> Xóa token đã lưu</label>' : ''}
+    ${field('Trường JSON chứa link',`<input name="responsePath" value="${esc(config.responsePath)}" maxlength="128" required placeholder="shortenedUrl"><span class="fieldnote">Ví dụ shortenedUrl hoặc data.url, theo phản hồi JSON của dịch vụ.</span>`)}
     ${field('Key dùng được (giờ)',`<input type="number" name="hours" min="1" max="8760" value="${seller.hours}" required>`)}
     <label class="row"><input type="checkbox" name="enabled" ${seller.sharing ? 'checked' : ''}> Bật link nhận key</label>
-    <p class="fieldnote">Mỗi lượt nhận thành công tạo một key mới. Thời hạn bắt đầu khi key được kích hoạt.</p>
-    <button class="button" type="submit">Lưu cấu hình</button></form></section></div>`);
+    <p class="fieldnote">Token được lưu ở máy chủ. Thời hạn key bắt đầu từ lần kích hoạt đầu tiên.</p>
+    <button class="button" type="submit">Lưu cấu hình</button></form>
+    <button type="button" id="test-shortener" class="secondary" ${config.ready ? '' : 'disabled'}>Kiểm tra cấu hình đã lưu</button><div id="connection-result" class="feedback" role="status"></div></section></div>`);
   bindForm('#sharing', async data => {
-    await api('sharing', { enabled:data.has('enabled'), hours:Number(data.get('hours')) });
-    await refresh(); sharing(); toast('Đã lưu cấu hình.');
+    await api('sharing', {
+      enabled:data.has('enabled'), hours:Number(data.get('hours')),
+      shortener:{ endpoint:data.get('endpoint'), token:data.get('token'), responsePath:data.get('responsePath'), clearToken:data.has('clearToken') }
+    });
+    await refresh(); await sharing(); toast('Đã lưu cấu hình.');
   });
+  $('#test-shortener').onclick = async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    report($('#connection-result'), 'Đang kiểm tra kết nối…', true);
+    try { await api('shortener/test', {}); report($('#connection-result'), 'API đã trả về link hợp lệ.', true); }
+    catch (error) { report($('#connection-result'), error.message); }
+    finally { button.disabled = false; }
+  };
 }
 
 function branding() {
@@ -287,20 +405,25 @@ function account() {
 
 async function publicPage() {
   const reset = page === '/resetkey/', activate = page === '/activate/';
+  const receiving = !reset && !activate;
+  const ticket = params.get('ticket');
+  const selector = params.has('s') ? { s:params.get('s') } : { id:params.get('id') || '' };
+  const restartHref = '/get.php?' + new URLSearchParams(selector);
   const title = reset ? 'Reset Key' : activate ? 'Kích hoạt key' : 'Nhận key';
   let share, failure;
-  if (!reset && !activate) {
-    try { share = await api('share?id=' + encodeURIComponent(params.get('id') || '')); }
-    catch (e) { failure = e.message; }
+  if (receiving) {
+    try { share = await api('share?' + params); }
+    catch (error) { failure = error.message; }
   }
   setTitle(title);
   app.innerHTML = `<main class="auth-wrap"><section class="auth-card public-card"><header class="split"><div class="public-brand"><img src="${esc(share?.logo || '/logo.gif')}" alt=""><span>${esc(share?.brand || 'TD MOD')}<b class="accent">.</b><small class="eyebrow">Key Center</small></span></div><div class="eyebrow public-mode"><i class="dot"></i> ${title}</div></header>
     <div class="public-head"><div class="key-emblem">${ico('key')}</div><h1>${reset ? 'Reset <span>Key</span>' : esc(title)}</h1><p>${reset ? 'Đặt lại thiết bị mới. Thời hạn giữ nguyên.' : activate ? 'Kích hoạt key cho trình duyệt này.' : share ? 'Thời hạn sử dụng · ' + share.hours + ' giờ' : 'Link nhận key của seller'}</p></div>
-    ${failure ? `<div class="feedback">${esc(failure)}</div>` : `<form id="public-form" class="stack">${feedback}
-    ${reset || activate ? field('Key của bạn', `<span class="fieldbox">${ico('key')}<input name="code" placeholder="Nhập key đang sử dụng" required maxlength="80" autocomplete="off" autocapitalize="characters" spellcheck="false"></span>`) : ''}
+    ${failure ? `<div class="feedback">${esc(failure)}</div>${ticket ? `<a class="button" href="${esc(restartHref)}">Bắt đầu lại</a>` : ''}` : `<form id="public-form" class="stack">${feedback}
+    ${reset || activate ? field('Key của bạn', `<span class="fieldbox">${ico('key')}<input name="code" placeholder="Nhập key đang sử dụng" required maxlength="${MAX_KEY_LENGTH}" autocomplete="off" autocapitalize="characters" spellcheck="false"></span>`) : ''}
     ${reset ? `<div class="note">${ico('clock')}Thời hạn sử dụng: &nbsp;<b class="accent">Giữ nguyên</b><br>&emsp;&emsp; Thiết bị cũ sẽ được gỡ.</div>` : ''}
-    <button type="submit" class="button">${title} ${ico('arrow')}</button></form><div class="stack" id="issued" hidden></div>`}
-    <footer class="auth-footer">KEY CENTER &nbsp; · &nbsp; CỤC BỘ</footer><a class="underlink" href="/seller/">Về trang seller</a>
+    ${receiving ? `<div class="note">${ticket ? 'Bạn đã quay về từ dịch vụ vượt link. Bấm nhận key để hoàn tất.' : share.ready ? 'Hoàn thành các bước của dịch vụ vượt link rồi quay về bằng cùng trình duyệt. Link có hiệu lực 60 phút.' : 'Seller chưa cấu hình dịch vụ vượt link. Vui lòng thử lại sau.'}</div>` : ''}
+    <button type="submit" class="button" ${receiving && !ticket && !share.ready ? 'disabled' : ''}>${receiving && !ticket ? 'Bắt đầu vượt link' : title} ${ico('arrow')}</button></form><div class="stack" id="issued" hidden></div>`}
+    <footer class="auth-footer">KEY CENTER</footer><a class="underlink" href="/seller/">Về trang seller</a>
     </section></main>`;
   if (failure) return;
   bindForm('#public-form', async (data, form, message) => {
@@ -313,8 +436,11 @@ async function publicPage() {
       if (!device) { device = crypto.randomUUID(); localStorage.setItem('kc-device', device); }
       const result = await api('activate', { code, device });
       report(message, 'Đã kích hoạt. Hết hạn lúc ' + time(result.expires) + '.', true);
+    } else if (!ticket) {
+      const result = await api('start', selector);
+      location.assign(result.url);
     } else {
-      const result = await api('claim', { id:params.get('id') });
+      const result = await api('claim', { ticket });
       form.hidden = true;
       const issued = $('#issued'); issued.hidden = false;
       issued.innerHTML = `<div class="feedback ok">Đã cấp key mới.</div><div class="copy-field"><input aria-label="Key đã cấp" readonly value="${esc(result.code)}"><button class="secondary" data-copy="${esc(result.code)}">${ico('copy')} Sao chép</button></div><a class="button" href="/activate/">Kích hoạt key ${ico('arrow')}</a>`;
@@ -406,7 +532,7 @@ async function adminUser() {
   app.querySelectorAll('[data-admin-revoke]').forEach(button => { button.onclick = () => keyAction(button, false); });
 }
 async function start() {
-  if (['/resetkey/','/getkey/','/activate/'].includes(page)) { await publicPage(); return; }
+  if (['/resetkey/','/getkey/','/get.php','/activate/'].includes(page)) { await publicPage(); return; }
   await refresh();
   if (!seller) {
     const login = adminMode ? '/admin/login.php' : '/seller/login.php';
@@ -418,7 +544,7 @@ async function start() {
     await admin(); return;
   }
   if (page === '/seller/login.php' || page === '/' || page === '/seller/') history.replaceState(null, '', sellerUrl(tab));
-  await ({ overview, keys, getkey:sharing, branding, account })[tab]();
+  await ({ overview, keys, getkey:sharing, branding, account, stats:statisticsPage })[tab]();
 }
 start().catch(e => {
   app.innerHTML = `<main class="auth-wrap"><section class="auth-card stack"><h1>Không thể mở trang</h1><p>${esc(e.message)}</p><a class="button" href="">Thử lại</a></section></main>`;

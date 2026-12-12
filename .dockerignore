@@ -3,5 +3,9 @@
 !server.mjs
 !store.mjs
 !admin.mjs
+!keys.mjs
+!statistics.mjs
+!shortener.mjs
+!claim-flow.mjs
 !public/
 !public/**

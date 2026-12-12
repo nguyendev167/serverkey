@@ -4,6 +4,11 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, transaction, passwordHash, createUser } from './store.mjs';
+import { MAX_KEY_LENGTH } from './public/key-format.mjs';
+import { insertKeys } from './keys.mjs';
+import { recordActivity, statistics, statisticsCsv } from './statistics.mjs';
+import { shortenerSettings, saveShortener, createShortLink } from './shortener.mjs';
+import { flowUser, startClaim, finishClaim } from './claim-flow.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 4173);
@@ -38,6 +43,14 @@ function sessionId(req) {
   const id = (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => /^kc_session=[0-9a-f]{64}$/.test(x));
   return id ? digest(id.substring(11)) : '';
 }
+function visitorId(req, res, create = false) {
+  const existing = (req.headers.cookie || '').split(';').map(value => value.trim()).find(value => /^kc_visitor=[0-9a-f]{64}$/.test(value));
+  if (existing) return existing.slice('kc_visitor='.length);
+  if (!create) return '';
+  const token = randomBytes(32).toString('hex');
+  res.appendHeader('Set-Cookie', 'kc_visitor=' + token + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400' + cookieSecurity);
+  return token;
+}
 function signIn(res, userId) {
   const token = randomBytes(32).toString('hex');
   run('DELETE FROM sessions WHERE expires <= ?', now());
@@ -45,9 +58,9 @@ function signIn(res, userId) {
   res.setHeader('Set-Cookie', 'kc_session=' + token + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200' + cookieSecurity);
 }
 function sellerView(row) {
-  const { id, username, role, enabled, created, brand, logo, color, sharing, hours, share_id } = row;
+  const { id, username, role, enabled, created, brand, logo, color, sharing, hours } = row;
   return { id, username, role, enabled: Boolean(enabled), created, brand, logo, color, sharing: Boolean(sharing), hours,
-    sharePath: sharing ? '/getkey/?id=' + share_id : '' };
+    sharePath: sharing ? '/get.php?s=' + encodeURIComponent(username) : '' };
 }
 function stats(userId) {
   const filter = userId === undefined ? '' : ' WHERE user_id = ?';
@@ -58,13 +71,12 @@ function stats(userId) {
   counts.claims = get("SELECT count(*) AS n FROM keys" + filter + (filter ? ' AND ' : ' WHERE ') + "source = 'link' AND created >= ?", ...values, now() - 7 * 86400).n;
   return counts;
 }
-function issueKeys(userId, quantity, hours, source) {
-  const insert = db.prepare('INSERT INTO keys(code, user_id, hours, source, created) VALUES (?, ?, ?, ?, ?)');
-  return transaction(() => Array.from({ length: quantity }, () => {
-    const code = 'KC-' + randomBytes(12).toString('hex').toUpperCase().match(/.{6}/g).join('-');
-    insert.run(code, userId, hours, source, now());
-    return code;
-  }));
+function lookupSharedUser(params, data = {}) {
+  const username = params.has('s') ? params.get('s') : data.s;
+  const row = username !== undefined && username !== null
+    ? get('SELECT * FROM users WHERE username = ?', string(username, 48))
+    : get('SELECT * FROM users WHERE share_id = ?', string(params.get('id') || data.id || '', 64));
+  return row?.sharing && row.enabled ? row : null;
 }
 function listKeys(userId, params) {
   const where = ['user_id = ?'], values = [userId];
@@ -126,7 +138,7 @@ async function readBody(req) {
   return value;
 }
 
-function api(req, res, url, data) {
+async function api(req, res, url, data) {
   const route = req.method + ' ' + url.pathname;
   const session = sessionId(req);
   const row = get('SELECT u.* FROM users u JOIN sessions s ON s.user_id = u.id WHERE s.id = ? AND s.expires > ? AND u.enabled = 1', session, now());
@@ -140,14 +152,17 @@ function api(req, res, url, data) {
     signIn(res, user.id);
     return {};
   }
-  if (route === 'GET /api/share' || route === 'POST /api/claim') {
-    const shared = get('SELECT * FROM users WHERE share_id = ? AND sharing = 1 AND enabled = 1', string(url.searchParams.get('id') || data.id || '', 64));
+  if (route === 'POST /api/claim') return finishClaim(data.ticket, visitorId(req, res));
+  if (route === 'GET /api/share' || route === 'POST /api/start') {
+    const ticket = url.searchParams.get('ticket');
+    const shared = ticket ? flowUser(ticket, visitorId(req, res)) : lookupSharedUser(url.searchParams, data);
     check(shared, 'Link nhận key chưa bật hoặc đã hết hiệu lực.', 404);
-    if (req.method === 'GET') return { brand: shared.brand || 'Seller', logo: shared.logo, hours: shared.hours };
-    return { code: issueKeys(shared.id, 1, shared.hours, 'link')[0] };
+    if (req.method === 'GET') return { brand: shared.brand || 'Seller', logo: shared.logo, hours: shared.hours, ready:shortenerSettings(shared.id).ready };
+    const origin = publicUrl?.origin || url.origin;
+    return startClaim(shared, visitorId(req, res, true), origin);
   }
   if (route === 'POST /api/reset' || route === 'POST /api/activate') {
-    const code = string(data.code, 80).trim().toUpperCase();
+    const code = string(data.code, MAX_KEY_LENGTH).trim().toUpperCase();
     const key = get('SELECT *, ' + statusSQL + ' AS status FROM keys WHERE code = ?', code);
     check(key && !['revoked', 'expired'].includes(key.status), 'Key không tồn tại, đã hết hạn hoặc đã bị thu hồi.', 404);
     check(get('SELECT 1 FROM users WHERE id = ? AND enabled = 1', key.user_id), 'Tài khoản cấp key đang bị khóa.', 403);
@@ -160,7 +175,10 @@ function api(req, res, url, data) {
     const binding = digest(device);
     check(!key.device || key.device === binding, 'Key đang gắn với thiết bị khác.', 409);
     const start = key.activated ?? now(), end = key.expires ?? start + key.hours * 3600;
-    run('UPDATE keys SET device = ?, activated = ?, expires = ? WHERE code = ?', binding, start, end, code);
+    transaction(() => {
+      run('UPDATE keys SET device = ?, activated = ?, expires = ? WHERE code = ?', binding, start, end, code);
+      recordActivity(key.user_id, 'checks');
+    });
     return { expires: end };
   }
   check(row, 'Vui lòng đăng nhập lại.', 401);
@@ -227,6 +245,23 @@ function api(req, res, url, data) {
     check(false, 'Không tìm thấy chức năng.', 404);
   }
   const owner = selectedUser(row, url.searchParams);
+  if (route === 'GET /api/statistics' || route === 'GET /api/statistics.csv') {
+    const days = Number(url.searchParams.get('days') || 30);
+    check([7,30,90].includes(days), 'Chọn khoảng thời gian 7, 30 hoặc 90 ngày.');
+    const result = statistics(owner, days, stats(owner.id));
+    return route.endsWith('.csv') ? statisticsCsv(result) : result;
+  }
+  if (route === 'GET /api/shortener') return shortenerSettings(owner.id);
+  if (route === 'POST /api/shortener') {
+    saveShortener(owner.id, data);
+    return shortenerSettings(owner.id);
+  }
+  if (route === 'POST /api/shortener/test') {
+    const config = get('SELECT * FROM shortener_config WHERE user_id = ?', owner.id);
+    check(config?.endpoint && config.token, 'Lưu cấu hình URL API và token trước khi kiểm tra.');
+    await createShortLink(config, new URL('/healthz', publicUrl?.origin || url.origin).href);
+    return { connected:true };
+  }
   if (route === 'GET /api/keys') return listKeys(owner.id, url.searchParams);
   if (route === 'POST /api/logout') {
     run('DELETE FROM sessions WHERE id = ?', session);
@@ -234,10 +269,10 @@ function api(req, res, url, data) {
   } else if (route === 'POST /api/create') {
     check(Number.isInteger(data.quantity) && data.quantity >= 1 && data.quantity <= 200, 'Mỗi lần có thể tạo từ 1 đến 200 key.');
     check(durations.includes(data.hours), 'Thời hạn không hợp lệ.');
-    return { codes: issueKeys(owner.id, data.quantity, data.hours, 'manual') };
+    return { codes: transaction(() => insertKeys(owner, data.quantity, data.hours, 'manual')) };
   } else if (route === 'POST /api/revoke' || route === 'POST /api/unbind') {
     check(Array.isArray(data.codes) && data.codes.length >= 1 && data.codes.length <= 200, 'Chọn ít nhất một key.');
-    const codes = [...new Set(data.codes.map(code => string(code, 80)))];
+    const codes = [...new Set(data.codes.map(code => string(code, MAX_KEY_LENGTH)))];
     transaction(() => {
       for (const code of codes) {
         const update = route === 'POST /api/revoke' ? 'revoked = 1, device = NULL' : 'device = NULL';
@@ -246,7 +281,13 @@ function api(req, res, url, data) {
     });
   } else if (route === 'POST /api/sharing') {
     check(typeof data.enabled === 'boolean' && Number.isInteger(data.hours) && data.hours >= 1 && data.hours <= 8760, 'Thời hạn phải từ 1 đến 8760 giờ.');
-    run('UPDATE users SET sharing = ?, hours = ? WHERE id = ?', Number(data.enabled), data.hours, owner.id);
+    transaction(() => {
+      if (data.shortener !== undefined) {
+        check(data.shortener && typeof data.shortener === 'object' && !Array.isArray(data.shortener), 'Cấu hình API không hợp lệ.');
+        saveShortener(owner.id, data.shortener);
+      }
+      run('UPDATE users SET sharing = ?, hours = ? WHERE id = ?', Number(data.enabled), data.hours, owner.id);
+    });
   } else if (route === 'POST /api/brand') {
     const brand = string(data.brand, 64).trim(), color = string(data.color, 7);
     check(/^#[0-9a-f]{6}$/i.test(color), 'Màu không hợp lệ.');
@@ -264,9 +305,10 @@ function api(req, res, url, data) {
 }
 
 const assets = new Map([
-  ['/app.js', 'text/javascript; charset=utf-8'], ['/style.css', 'text/css; charset=utf-8'], ['/logo.gif', 'image/gif']
+  ['/app.js', 'text/javascript; charset=utf-8'], ['/key-format.mjs', 'text/javascript; charset=utf-8'],
+  ['/style.css', 'text/css; charset=utf-8'], ['/logo.gif', 'image/gif']
 ]);
-const pages = new Set(['/', '/seller/', '/seller/index.php', '/seller/login.php', '/admin/', '/admin/index.php', '/admin/login.php', '/resetkey/', '/getkey/', '/activate/']);
+const pages = new Set(['/', '/seller/', '/seller/index.php', '/seller/login.php', '/admin/', '/admin/index.php', '/admin/login.php', '/resetkey/', '/getkey/', '/get.php', '/activate/']);
 function json(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(data));
@@ -287,9 +329,19 @@ const server = http.createServer(async (req, res) => {
       check(['GET','POST'].includes(req.method), 'Phương thức không hợp lệ.', 405);
       if (req.method === 'POST') check(req.headers.origin === origin, 'Nguồn yêu cầu không hợp lệ.', 403);
       const data = req.method === 'POST' ? await readBody(req) : {};
-      return json(res, 200, api(req, res, url, data));
+      const result = await api(req, res, url, data);
+      if (url.pathname === '/api/statistics.csv' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type':'text/csv; charset=utf-8', 'Content-Disposition':'attachment; filename="key-statistics.csv"' });
+        return res.end(result);
+      }
+      return json(res, 200, result);
     }
     check(req.method === 'GET' && (pages.has(url.pathname) || assets.has(url.pathname)), 'Không tìm thấy trang.', 404);
+    if (url.pathname === '/get.php' || url.pathname === '/getkey/') {
+      const ticket = url.searchParams.get('ticket');
+      const shared = ticket ? flowUser(ticket, visitorId(req, res)) : lookupSharedUser(url.searchParams);
+      if (shared) recordActivity(shared.id, 'opened');
+    }
     const file = assets.has(url.pathname) ? url.pathname.slice(1) : 'index.html';
     const bytes = readFileSync(join(root, 'public', file));
     res.writeHead(200, { 'Content-Type': assets.get(url.pathname) || 'text/html; charset=utf-8' });

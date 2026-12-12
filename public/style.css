@@ -122,6 +122,24 @@ input[type=color] { width: 56px; height: 38px; padding: 4px; border: 1px solid v
 .stat { padding: 16px; border-radius: 16px; color: var(--muted); font-size: 12px; font-weight: 680 }
 .stat b { display: block; font-size: 29px; letter-spacing: -.05em; line-height: 1.35; color: #eef3ff }
 .stat.green b { color: #63dfb9 }.stat.blue b { color: #81c8ef }.stat.amber b { color: #ebc884 }
+.stat.rose b { color: #ff8faa }
+.six-stats { grid-template-columns: repeat(6,minmax(0,1fr)) }
+.stats-filter .field { flex: 0 1 225px }
+.six-stats .stat { padding: 16px 13px }
+.six-stats .stat b { margin-top: 12px; font-size: 25px }
+.six-stats .stat .icon { width: 24px; height: 24px; padding: 5px; border-radius: 7px; background: #77cfff15; color: #62d8e6 }
+.chart-wrap { position: relative; width: 100%; height: 340px; margin: 18px 0 10px }
+#activity-chart { display: block; width: 100%; height: 100%; outline-offset: 3px }
+.chart-legend { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 11px }
+.chart-legend label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer }
+.chart-legend input { position: absolute; opacity: 0; width: 1px; height: 1px }
+.chart-legend label:has(input:focus-visible) { outline: 2px solid var(--mint); outline-offset: 4px }
+.chart-legend label:has(input:not(:checked)) { opacity: .45 }
+.legend-dot { width: 7px; height: 7px; border-radius: 2px; background: #8bb4ff }
+.legend-dot.activated { background: #26d3a2 }.legend-dot.claimed { background: #f3bf65 }
+.chart-tooltip { position: absolute; width: 175px; border: 1px solid var(--line); padding: 11px; border-radius: 10px; background: #0a1728f5; box-shadow: 0 8px 25px #0005; color: #edf3ff; font-size: 12px; pointer-events: none }
+.chart-tooltip strong { display: block; margin-bottom: 6px }.chart-tooltip span { display: flex; justify-content: space-between; margin-top: 4px }
+.chart-data { margin-top: 14px; color: var(--muted); font-size: 12px }.chart-data summary { padding: 5px 0 }
 .task { display: flex; align-items: center; justify-content: space-between; gap: 16px }
 .task h2 { margin: 6px 0 2px }
 .page-footer { line-height: 1.7; letter-spacing: .04em }
@@ -153,12 +171,16 @@ dialog { width: min(400px,calc(100% - 30px)); background: #17243b; color: #eef3f
 dialog::backdrop { background: #040a17b8 }
 #toast:not(:empty) { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: #203749; color: #e4fff6; border: 1px solid #7cddc544; border-radius: 12px; box-shadow: 0 8px 30px #050c1b77; padding: 12px 18px; font-size: 13px; z-index: 12; max-width: calc(100% - 32px) }
 @media(max-width: 880px) {
+  .six-stats { grid-template-columns: repeat(3,minmax(0,1fr)) }
   .shell { display: block }.sidebar { position: fixed; left: 0; width: min(270px,85vw); transform: translateX(-101%); visibility: hidden }
   .shell.menu .sidebar { transform: translateX(0); visibility: visible }.open-menu,.close-menu { display: inline-flex }
   .shell.menu .scrim { display: block; position: fixed; inset: 0; z-index: 4; background: #040a17aa; border: 0 }
   .topbar { padding: 15px 0; margin-bottom: 18px }
 }
 @media(max-width: 620px) {
+  .stats-filter .field { flex-basis: 100% }
+  .stats-filter > a { flex: 1 }
+  .six-stats { grid-template-columns: repeat(2,minmax(0,1fr)) }.chart-wrap { height: 280px }
   .workspace { padding-inline: 14px }.grid { grid-template-columns: 1fr }.stats { grid-template-columns: repeat(2,minmax(0,1fr)) }
   .card { padding: 16px }.stack { gap: 14px }.auth-form { gap: 19px }.auth-card { max-width: 420px }
   .toolbar > .button,.toolbar > .secondary { flex: 1 1 auto }.task { flex-wrap: wrap }.account-pill span:last-child { max-width: 9ch }

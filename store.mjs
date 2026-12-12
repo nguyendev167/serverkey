@@ -10,6 +10,28 @@ mkdirSync(directory, { recursive: true });
 export const db = new DatabaseSync(join(directory, 'seller.sqlite'));
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
 
+const activitySchema = `
+  CREATE TABLE daily_activity (
+    user_id INTEGER NOT NULL REFERENCES users(id), day TEXT NOT NULL,
+    event TEXT NOT NULL CHECK(event IN ('opened','started','returned','converted','errors','checks')),
+    count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, day, event)
+  );
+  CREATE TABLE analytics_metadata (id INTEGER PRIMARY KEY CHECK(id = 1), started INTEGER NOT NULL);
+  INSERT INTO analytics_metadata VALUES (1, unixepoch());
+  CREATE TABLE shortener_config (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id), endpoint TEXT NOT NULL,
+    token TEXT NOT NULL, response_path TEXT NOT NULL
+  );
+  CREATE TABLE claim_flows (
+    id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+    visitor TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL,
+    hours INTEGER NOT NULL, short_url TEXT, code TEXT REFERENCES keys(code)
+  );
+  CREATE UNIQUE INDEX one_pending_claim ON claim_flows(user_id, visitor) WHERE code IS NULL;
+  CREATE INDEX claim_expiry ON claim_flows(expires);
+  CREATE INDEX keys_activated ON keys(user_id, activated);
+`;
+
 const schema = `
   CREATE TABLE users (
     id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -64,14 +86,18 @@ if (db.prepare('PRAGMA user_version').get().user_version === 0) {
       }
       db.exec('DROP TABLE legacy_sessions; DROP TABLE legacy_keys; DROP TABLE seller;');
     }
-    db.exec('PRAGMA user_version = 2');
+    db.exec(activitySchema);
+    db.exec('PRAGMA user_version = 3');
   });
 }
-if (db.prepare('PRAGMA user_version').get().user_version === 1) {
-  const backupPath = join(directory, 'seller.before-account-status-' + randomUUID() + '.sqlite');
+const version = db.prepare('PRAGMA user_version').get().user_version;
+if (version === 1 || version === 2) {
+  const backupPath = join(directory, 'seller.before-statistics-' + randomUUID() + '.sqlite');
   db.exec("VACUUM INTO '" + backupPath.replaceAll("'", "''") + "'");
   transaction(() => {
-    db.exec('ALTER TABLE users ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)); PRAGMA user_version = 2;');
+    if (version === 1) db.exec('ALTER TABLE users ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1));');
+    db.exec(activitySchema);
+    db.exec('PRAGMA user_version = 3;');
   });
 }
 

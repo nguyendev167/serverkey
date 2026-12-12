@@ -28,18 +28,36 @@ Khi nâng cấp từ bản một tài khoản, hệ thống sao lưu SQLite trư
 
 - Tổng quan hiển thị số liệu từ cơ sở dữ liệu cục bộ.
 - Mục Key hỗ trợ tạo, tìm, lọc, phân trang, sao chép, gỡ thiết bị và thu hồi từng key hoặc nhiều key.
-- Mục Link nhận key cấp link trực tiếp trên máy này. Mỗi lượt nhận tạo một key. Người dùng có thể kích hoạt key trong trình duyệt tại `/activate/`. Mỗi key gắn với một mã thiết bị của trình duyệt. Xóa dữ liệu trình duyệt sẽ thay mã này.
+- Mục Link nhận key tạo link dạng `/get.php?s=TENTAIKHOAN`. Người dùng bắt đầu vượt link qua dịch vụ đã cấu hình và quay về bằng cùng trình duyệt để nhận key. Mỗi lượt cấp một key, các lần thử lại cùng lượt trả về key đó.
+- Key mới có dạng `TENTAIKHOAN-DAY-ABC123XYZ9`, `TENTAIKHOAN-WEEK-ABC123XYZ9` hoặc `TENTAIKHOAN-MON-ABC123XYZ9`. Tiền tố là tên tài khoản viết hoa, đuôi có 10 ký tự ngẫu nhiên, gồm chữ hoa và số. Các thời hạn khác dùng nhãn như `6H` hoặc `3DAY`. Key cũ tiếp tục được tra cứu bình thường.
+- Người dùng có thể kích hoạt key trong trình duyệt tại `/activate/`. Mỗi key gắn với một mã thiết bị của trình duyệt. Xóa dữ liệu trình duyệt sẽ thay mã này.
 - Trang `/resetkey/` gỡ liên kết thiết bị và giữ nguyên thời điểm hết hạn. Key đã thu hồi hoặc hết hạn không thể kích hoạt lại.
 - Giao diện menu cho phép đặt tên, logo và màu, xem trước rồi lưu. Tài khoản cho phép đổi mật khẩu và đăng xuất.
 - Trang admin có thống kê key toàn hệ thống và theo tài khoản, tìm tài khoản và xem danh sách key. Admin có thể thêm tài khoản seller, sửa tên đăng nhập, thương hiệu, màu, logo, thời hạn key và trạng thái link, đặt lại mật khẩu, khóa/mở tài khoản, thu hồi key và gỡ thiết bị. Các danh sách có phân trang.
 - Khóa tài khoản sẽ ngắt phiên đăng nhập, chặn đăng nhập mới và tạm dừng cấp, kích hoạt, đặt lại thiết bị cho key của tài khoản đó. Đặt lại mật khẩu sẽ ngắt các phiên cũ của tài khoản đó. Tài khoản admin luôn được giữ hoạt động.
 
-Lần đầu, danh sách key trống, số liệu bằng 0, link nhận key tắt, thời hạn tạo key mặc định 24 giờ và chưa đặt thương hiệu riêng. Bản này dùng link trực tiếp. Các nhà cung cấp rút gọn link, nhiệm vụ và hệ thống xác thực của ứng dụng khách trên trang gốc chưa được tích hợp.
+Lần đầu, danh sách key trống, số liệu bằng 0, link nhận key tắt, thời hạn tạo key mặc định 24 giờ và chưa đặt thương hiệu riêng. Hệ thống xác thực ứng dụng khách của trang gốc chưa được tích hợp.
+
+## Kết nối dịch vụ vượt link
+
+Trong **Link nhận key**, nhập URL API GET theo tài liệu dịch vụ, token và đường dẫn trường JSON chứa link rút gọn. Ví dụ mẫu URL là `https://service.example/api?api={token}&url={url}`, trường JSON là `shortenedUrl` hoặc `data.url`. Token và URL đích được mã hóa vào hai biến khi máy chủ gọi API.
+
+Lưu cấu hình rồi bấm **Kiểm tra cấu hình đã lưu** để kiểm tra dịch vụ thực tế. Token được lưu trong SQLite, được giữ khi ô token để trống và chỉ bị xóa khi chọn ô xóa token. API cài đặt trả trạng thái đã lưu, API trang công khai chỉ trả thông tin hiển thị.
+
+Người dùng nhận link từ API, hoàn thành các bước của dịch vụ rồi quay về bằng cùng trình duyệt trong 60 phút. Mã quay về được ràng buộc với trình duyệt và chỉ cấp một key. Dịch vụ vượt link chịu trách nhiệm thực hiện nhiệm vụ và trả người dùng về URL đích. Bản này dùng API GET trả JSON, chưa có xác minh nhiệm vụ bằng webhook riêng của từng nhà cung cấp.
+
+## Thống kê
+
+Nút **Xem thống kê** mở trang thống kê 7, 30 hoặc 90 ngày, có biểu đồ tương tác, bảng theo ngày và xuất CSV. Biểu đồ dùng múi giờ UTC+7, kích hoạt chỉ tính lần đầu. Các thẻ trạng thái hiển thị tất cả key hiện có. Kiểm tra gần đây tính số lần kích hoạt/kiểm tra key thành công trong ngày.
+
+Số lượng key tạo, key nhận và lần kích hoạt cũ được tính từ dữ liệu key đang lưu. Bộ đếm mở trang, bắt đầu, quay về, lỗi và kiểm tra bắt đầu từ lúc cập nhật bản này. Giao diện hiển thị mốc bắt đầu ghi nhận khi khoảng đã chọn có dữ liệu lịch sử chưa được theo dõi. Tỷ lệ nhận key tính trên những lượt bắt đầu trong khoảng đã chọn.
+
+Khi nâng cấp cơ sở dữ liệu cũ, hệ thống tạo bản sao lưu `seller.before-statistics-*.sqlite` trước khi thêm các bảng mới.
 
 ## Kiểm tra
 
 ```powershell
-node --test server.test.mjs
+node --test server.test.mjs flows.test.mjs
 ```
 
 Bài kiểm tra dùng cổng và cơ sở dữ liệu tạm riêng, kiểm tra phân quyền admin/seller, cách ly dữ liệu giữa tài khoản, vòng đời key và chuyển đổi dữ liệu cũ kèm sao lưu.
