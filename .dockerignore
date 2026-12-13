@@ -8,5 +8,7 @@
 !shortener.mjs
 !providers.mjs
 !claim-flow.mjs
+!sharemap.mjs
+!sharemap-protocol.mjs
 !public/
 !public/**

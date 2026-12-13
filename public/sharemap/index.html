@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="vi"><head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#e8f0f8">
+
+    <title>Share MiniMap // CYBER HUD | HNH MODS</title>
+
+
+
+
+    <link rel="stylesheet" href="css/style-v12.css?v=local-session-2">
+</head>
+<body>
+<div class="cyber-topbar" aria-hidden="true">
+    <div class="cyber-topbar-left">
+        <span class="cyber-pulse"></span>
+        <span>HNH MODS // TACTICAL RADAR SYSTEM</span>
+    </div>
+    <div>
+        <span class="cyber-topbar-badge">CYBER.HUD v12</span>
+    </div>
+</div>
+
+<main class="container">
+    <header class="heading">
+        <div class="heading-main">
+            <div class="kicker">HNH MODS · LIVE TELEMETRY</div>
+            <h1>Share MiniMap</h1>
+            <p>Hệ thống theo dõi bản đồ chiến thuật thời gian thực bằng mã 4 chữ số.</p>
+        </div>
+        <div class="heading-deco" aria-hidden="true">
+            <div class="deco-code">SYS // ONLINE</div>
+            <div class="deco-sub">LIVE MAP</div>
+        </div>
+    </header>
+
+    <div class="cyber-workspace">
+        <div class="cyber-sidebar">
+            <section class="control-panel" aria-label="Điều khiển chia sẻ bản đồ">
+                <div class="panel-tag" aria-hidden="true">
+                    <span class="panel-tag-title">TERMINAL // ACCESS</span>
+                    <span class="panel-tag-id">MOD-01</span>
+                </div>
+                <label for="code">MÃ CHIA SẺ TRẬN ĐẤU</label>
+                <div class="form-row">
+                    <input id="code" maxlength="4" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" placeholder="0001–9999" aria-label="Mã chia sẻ 4 chữ số">
+                    <button id="watch" class="primary" type="button">⚡ KẾT NỐI XEM MAP</button>
+                </div>
+                <div class="actions">
+                    <button id="copy" type="button">Copy link chia sẻ</button>
+                    <button id="float" type="button" aria-pressed="false">Bản đồ nổi · PiP</button>
+                </div>
+                <p id="status" class="status" role="status" aria-live="polite">Nhập mã chia sẻ từ menu để kết nối.</p>
+            </section>
+
+            <section id="heroChooser" class="control-panel hero-chooser" aria-label="Chọn Hero của bạn">
+                <div class="panel-tag" aria-hidden="true">
+                    <span class="panel-tag-title">SQUAD // IDENTITY</span>
+                    <span class="panel-tag-id">MOD-02</span>
+                </div>
+                <div class="chooser-heading">
+                    <div><span class="chooser-kicker">THÔNG TIN NGƯỜI XEM</span><h2>Đâu là bạn?</h2></div>
+                    <span id="heroChooserCount" class="chooser-count">0 Hero đồng đội</span>
+                </div>
+                <p id="heroChooserHelp" class="chooser-help">Đang đợi dữ liệu Hero và phe đồng đội từ trận đấu.</p>
+                <div id="heroChooserItems" class="hero-choice-grid" role="group" aria-label="Chọn Hero bạn đang chơi"></div>
+            </section>
+        </div>
+
+        <section class="map-panel" aria-label="MiniMap">
+            <div class="map-heading"><span>MINIMAP · LIVE · TÂM (0,0,0) · V12</span><span id="entityCount">0 đối tượng</span></div>
+            <div id="mapActionsV12" class="map-actions-v12" aria-label="Tùy chọn hướng bản đồ">
+                <button id="orientationToggle" class="map-flip-v12" type="button" aria-pressed="false" title="Đảo vị trí tất cả đối tượng 180°, giữ nguyên nền bản đồ.">↻ ĐẢO NGƯỢC VỊ TRÍ</button>
+                <span id="buildStateV12" class="map-build-v12" aria-live="polite">V12 · SCRIPT ĐÃ TẢI</span>
+            </div>
+            <div id="mapwrap">
+                <canvas id="map" width="600" height="600" aria-label="Bản đồ vuông hiển thị vị trí đối tượng"></canvas>
+            </div>
+            <div class="zoom-toolbar" aria-label="Điều chỉnh độ phóng đại MiniMap">
+                <label for="zoomControl">ZOOM</label>
+                <span class="zoom-mark" aria-hidden="true">−</span>
+                <input id="zoomControl" type="range" min="0.5" max="12" step="0.1" value="1.0" aria-label="Điều chỉnh độ phóng đại MiniMap">
+                <span class="zoom-mark" aria-hidden="true">+</span>
+                <output id="zoomValue" for="zoomControl">1.0×</output>
+            </div>
+            <div class="legend" aria-label="Phân loại đối tượng">
+                <span><i class="myplayer"></i>Bạn · HP xanh lá</span>
+                <span><i class="teammate"></i>Đồng đội · HP xanh biển</span>
+                <span><i class="enemy"></i>Đối thủ · HP đỏ</span>
+                <span><i class="unknown"></i>Hero chưa rõ phe</span>
+                <span><i class="monster"></i>Monster</span>
+                <span><i class="tower-ally"></i>Trụ phe mình</span>
+                <span><i class="tower-enemy"></i>Trụ phe địch</span>
+            </div>
+        </section>
+    </div>
+</main>
+
+<script src="js/app-v12.js?v=local-session-2" defer=""></script>
+
+
+
+</body></html>

@@ -60,10 +60,18 @@ Số lượng key tạo, key nhận và lần kích hoạt cũ được tính t�
 
 Khi nâng cấp cơ sở dữ liệu cũ, hệ thống tạo bản sao lưu `seller.before-statistics-*.sqlite` trước khi thêm các bảng mới.
 
+## Chia sẻ bản đồ
+
+Mở trang ShareMap tại `/sharemap/` trên website và nhập mã chia sẻ 4 chữ số. Người có mã có thể xem phiên đang hoạt động.
+
+Server hỗ trợ các đường dẫn `/api/sharemap/` và `/sharemap/api/*.php` trong Node.js. Khi tạo phiên, client gửi `key` đã kích hoạt và `device` đã đăng ký. Máy chủ trả mã xem và token riêng để cập nhật hoặc đóng phiên. Không đưa token vào đường dẫn xem. Yêu cầu tạo phiên trống của bản thử cục bộ không dùng được trên VPS.
+
+Phiên ngừng hoạt động khi quá 15 giây không có cập nhật. Các bảng SQLite cho ShareMap được tạo tự động khi khởi động. Docker đóng gói trang xem cùng các mô-đun server. Quy trình triển khai vẫn dùng [hướng dẫn Linux](DEPLOY-LINUX.md).
+
 ## Kiểm tra
 
 ```powershell
-node --test server.test.mjs flows.test.mjs
+node --test server.test.mjs flows.test.mjs sharemap.test.mjs
 ```
 
 Bài kiểm tra dùng cổng và cơ sở dữ liệu tạm riêng, kiểm tra phân quyền admin/seller, cách ly dữ liệu giữa tài khoản, vòng đời key và chuyển đổi dữ liệu cũ kèm sao lưu.

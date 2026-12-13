@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, transaction, passwordHash, createUser } from './store.mjs';
@@ -9,6 +9,8 @@ import { insertKeys } from './keys.mjs';
 import { recordActivity, statistics, statisticsCsv } from './statistics.mjs';
 import { shortenerSettings, saveShortener, createShortLink, addShortenerService } from './shortener.mjs';
 import { flowUser, pendingClaim, startClaim, finishClaim } from './claim-flow.mjs';
+import { sharemapApi, SHAREMAP_BODY_LIMIT } from './sharemap.mjs';
+import { nativeSharemapApi } from './sharemap-protocol.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 4173);
@@ -19,7 +21,6 @@ if (publicUrl && (
   publicUrl.pathname !== '/' || publicUrl.search || publicUrl.hash
 )) throw Error('APP_ORIGIN must be an HTTP(S) origin without credentials, path, query or fragment.');
 const cookieSecurity = publicUrl?.protocol === 'https:' ? '; Secure' : '';
-
 const run = (sql, ...args) => db.prepare(sql).run(...args);
 const get = (sql, ...args) => db.prepare(sql).get(...args);
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -123,13 +124,13 @@ function validLogo(value) {
   return logo;
 }
 
-async function readBody(req) {
+async function readBody(req, limit = 1450000) {
   check(req.headers['content-type']?.split(';')[0] === 'application/json', 'Định dạng yêu cầu không hợp lệ.', 415);
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    check(size <= 1450000, 'Dữ liệu quá lớn.', 413);
+    check(size <= limit, 'Dữ liệu quá lớn.', 413);
     chunks.push(chunk);
   }
   let value;
@@ -312,8 +313,12 @@ async function api(req, res, url, data) {
 
 const assets = new Map([
   ['/app.js', 'text/javascript; charset=utf-8'], ['/key-format.mjs', 'text/javascript; charset=utf-8'],
-  ['/style.css', 'text/css; charset=utf-8'], ['/logo.gif', 'image/gif']
+  ['/style.css', 'text/css; charset=utf-8'], ['/logo.gif', 'image/gif'],
+  ['/sharemap/viewer.js', 'text/javascript; charset=utf-8'], ['/sharemap/style.css', 'text/css; charset=utf-8'],
+  ['/sharemap/map.png', 'image/png'],
+  ['/sharemap/js/app-v12.js', 'text/javascript; charset=utf-8'], ['/sharemap/css/style-v12.css', 'text/css; charset=utf-8']
 ]);
+const staticCache = new Map();
 const pages = new Set(['/', '/seller/', '/seller/index.php', '/seller/login.php', '/admin/', '/admin/index.php', '/admin/login.php', '/resetkey/', '/getkey/', '/get.php']);
 function json(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -331,26 +336,44 @@ const server = http.createServer(async (req, res) => {
     const origin = publicUrl?.host === req.headers.host ? publicUrl.origin : 'http://' + req.headers.host;
     const url = new URL(req.url, origin);
     if (req.method === 'GET' && url.pathname === '/healthz') return json(res, 200, { status: 'ok' });
-    if (url.pathname.startsWith('/api/')) {
+    const nativeMap = url.pathname.startsWith('/sharemap/api/');
+    if (url.pathname.startsWith('/api/') || nativeMap) {
       check(['GET','POST'].includes(req.method), 'Phương thức không hợp lệ.', 405);
-      if (req.method === 'POST') check(req.headers.origin === origin, 'Nguồn yêu cầu không hợp lệ.', 403);
-      const data = req.method === 'POST' ? await readBody(req) : {};
-      const result = await api(req, res, url, data);
+      if (req.method === 'POST') check(req.headers.origin === origin || (nativeMap && req.headers.origin === undefined), 'Nguồn yêu cầu không hợp lệ.', 403);
+      const isSharemap = nativeMap || url.pathname.startsWith('/api/sharemap/');
+      const data = req.method === 'POST' ? await readBody(req, isSharemap ? SHAREMAP_BODY_LIMIT : undefined) : {};
+      const result = nativeMap ? nativeSharemapApi(req, url, data)
+        : isSharemap ? sharemapApi(req, url, data)
+        : await api(req, res, url, data);
       if (url.pathname === '/api/statistics.csv' && req.method === 'GET') {
         res.writeHead(200, { 'Content-Type':'text/csv; charset=utf-8', 'Content-Disposition':'attachment; filename="key-statistics.csv"' });
         return res.end(result);
       }
       return json(res, 200, result);
     }
-    check(req.method === 'GET' && (pages.has(url.pathname) || assets.has(url.pathname)), 'Không tìm thấy trang.', 404);
+    if (req.method === 'GET' && url.pathname === '/sharemap') {
+      res.writeHead(308, { Location: '/sharemap/' + url.search });
+      return res.end();
+    }
+    const mapPage = url.pathname === '/sharemap/';
+    const sprite = /^\/sharemap\/(?:hero|monster|tower|minimap)\/[A-Za-z0-9_-]+\.png$/.test(url.pathname);
+    check(req.method === 'GET' && (mapPage || pages.has(url.pathname) || assets.has(url.pathname) || sprite), 'Không tìm thấy trang.', 404);
     if (url.pathname === '/get.php' || url.pathname === '/getkey/') {
       const ticket = url.searchParams.get('ticket');
       const shared = ticket ? flowUser(ticket, visitorId(req, res)) : lookupSharedUser(url.searchParams);
       if (shared) recordActivity(shared.id, 'opened');
     }
-    const file = assets.has(url.pathname) ? url.pathname.slice(1) : 'index.html';
-    const bytes = readFileSync(join(root, 'public', file));
-    res.writeHead(200, { 'Content-Type': assets.get(url.pathname) || 'text/html; charset=utf-8' });
+    const file = mapPage ? 'sharemap/index.html' : assets.has(url.pathname) || sprite ? url.pathname.slice(1) : 'index.html';
+    if (sprite && !staticCache.has(file)) check(existsSync(join(root, 'public', file)), 'Không tìm thấy asset.', 404);
+    const cachedAsset = sprite || url.pathname === '/sharemap/map.png';
+    if(cachedAsset && !staticCache.has(file)) staticCache.set(file, readFileSync(join(root, 'public', file)));
+    const bytes = cachedAsset ? staticCache.get(file) : readFileSync(join(root, 'public', file));
+    if(cachedAsset) res.setHeader('Cache-Control', 'public, max-age=3600');
+    if(mapPage) {
+      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+      res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; base-uri 'none'");
+    }
+    res.writeHead(200, { 'Content-Type': sprite ? 'image/png' : assets.get(url.pathname) || 'text/html; charset=utf-8' });
     res.end(bytes);
   } catch (error) {
     if (!error.status) console.error(error);
