@@ -11,6 +11,7 @@ import { shortenerSettings, saveShortener, createShortLink, addShortenerService 
 import { flowUser, pendingClaim, startClaim, finishClaim } from './claim-flow.mjs';
 import { sharemapApi, SHAREMAP_BODY_LIMIT } from './sharemap.mjs';
 import { nativeSharemapApi } from './sharemap-protocol.mjs';
+import { readWebSession, createWebSession, clearWebSession, revokeUserWebSessions } from './web-sessions.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 4173);
@@ -40,10 +41,6 @@ function password(value) {
   check(string(value, 256).length >= 8, 'Mật khẩu cần ít nhất 8 ký tự.');
   return value;
 }
-function sessionId(req) {
-  const id = (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => /^kc_session=[0-9a-f]{64}$/.test(x));
-  return id ? digest(id.substring(11)) : '';
-}
 function visitorId(req, res, create = false) {
   const existing = (req.headers.cookie || '').split(';').map(value => value.trim()).find(value => /^kc_visitor=[0-9a-f]{64}$/.test(value));
   if (existing) return existing.slice('kc_visitor='.length);
@@ -51,12 +48,6 @@ function visitorId(req, res, create = false) {
   const token = randomBytes(32).toString('hex');
   res.appendHeader('Set-Cookie', 'kc_visitor=' + token + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400' + cookieSecurity);
   return token;
-}
-function signIn(res, userId) {
-  const token = randomBytes(32).toString('hex');
-  run('DELETE FROM sessions WHERE expires <= ?', now());
-  run('INSERT INTO sessions(id, user_id, expires) VALUES (?, ?, ?)', digest(token), userId, now() + 43200);
-  res.setHeader('Set-Cookie', 'kc_session=' + token + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200' + cookieSecurity);
 }
 function sellerView(row) {
   const { id, username, role, enabled, created, brand, logo, color, sharing, hours } = row;
@@ -141,8 +132,10 @@ async function readBody(req, limit = 1450000) {
 
 async function api(req, res, url, data) {
   const route = req.method + ' ' + url.pathname;
-  const session = sessionId(req);
-  const row = get('SELECT u.* FROM users u JOIN sessions s ON s.user_id = u.id WHERE s.id = ? AND s.expires > ? AND u.enabled = 1', session, now());
+  const secure = Boolean(cookieSecurity);
+  const row = readWebSession(req, res, secure, route !== 'GET /api/session' && route !== 'POST /api/logout');
+  if (route === 'GET /api/session') return { authenticated:Boolean(row) };
+  if (route === 'POST /api/logout') { clearWebSession(req, res, secure); return {}; }
   if (route === 'GET /api/state') return { seller: row ? sellerView(row) : null, stats: row ? stats(row.id) : null };
   if (route === 'POST /api/setup') check(false, 'Chỉ quản trị viên mới có thể thêm tài khoản.', 403);
   if (route === 'POST /api/login') {
@@ -150,7 +143,7 @@ async function api(req, res, url, data) {
     const submitted = string(data.password, 256);
     check(user && user.enabled && authenticate(submitted, user), 'Sai thông tin đăng nhập hoặc tài khoản đã bị khóa.', 401);
     if (data.admin === true) check(user.role === 'admin', 'Tài khoản này không có quyền quản trị.', 403);
-    signIn(res, user.id);
+    createWebSession(req, res, user.id, secure);
     return {};
   }
   if (route === 'POST /api/claim') return finishClaim(data.ticket, visitorId(req, res));
@@ -242,8 +235,8 @@ async function api(req, res, url, data) {
           run('UPDATE users SET salt = ?, password_hash = ? WHERE id = ?', salt, passwordHash(newPassword, salt), user.id);
         }
         if (newPassword || !data.enabled) {
-          run('DELETE FROM sessions WHERE user_id = ?', user.id);
-          if (user.id === row.id) signIn(res, row.id);
+          revokeUserWebSessions(user.id);
+          if (user.id === row.id) createWebSession(req, res, row.id, secure);
         }
       });
       return {};
@@ -270,10 +263,7 @@ async function api(req, res, url, data) {
     return { connected:true };
   }
   if (route === 'GET /api/keys') return listKeys(owner.id, url.searchParams);
-  if (route === 'POST /api/logout') {
-    run('DELETE FROM sessions WHERE id = ?', session);
-    res.setHeader('Set-Cookie', 'kc_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0' + cookieSecurity);
-  } else if (route === 'POST /api/create') {
+  if (route === 'POST /api/create') {
     check(Number.isInteger(data.quantity) && data.quantity >= 1 && data.quantity <= 200, 'Mỗi lần có thể tạo từ 1 đến 200 key.');
     check(durations.includes(data.hours), 'Thời hạn không hợp lệ.');
     return { codes: transaction(() => insertKeys(owner, data.quantity, data.hours, 'manual')) };
@@ -304,8 +294,8 @@ async function api(req, res, url, data) {
     const salt = randomBytes(16).toString('hex'), hash = passwordHash(password(data.password), salt);
     transaction(() => {
       run('UPDATE users SET salt = ?, password_hash = ? WHERE id = ?', salt, hash, row.id);
-      run('DELETE FROM sessions WHERE user_id = ?', row.id);
-      signIn(res, row.id);
+      revokeUserWebSessions(row.id);
+      createWebSession(req, res, row.id, secure);
     });
   } else check(false, 'Không tìm thấy chức năng.', 404);
   return {};

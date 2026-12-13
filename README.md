@@ -38,6 +38,12 @@ Khi nâng cấp từ bản một tài khoản, hệ thống sao lưu SQLite trư
 
 Lần đầu, danh sách key trống, số liệu bằng 0, link nhận key tắt, thời hạn tạo key mặc định 24 giờ và chưa đặt thương hiệu riêng. Hệ thống xác thực ứng dụng khách của trang gốc chưa được tích hợp.
 
+## Phiên đăng nhập web
+
+Admin và seller dùng phiên stateful, hết hạn sau 15 phút không thao tác và tối đa 1 giờ kể từ đăng nhập. Đăng xuất, đổi mật khẩu hoặc khóa tài khoản thu hồi phiên trên server. Xem [hướng dẫn phiên web](WEB-SESSIONS.md) về cookie, nhiều tab và khác biệt với stateless.
+
+Khi cập nhật, các phiên cũ cần đăng nhập lại một lần. Bản sao lưu nâng cấp có tên `seller.before-web-sessions-*.sqlite`.
+
 ## API xác thực key cho client
 
 Xem [hướng dẫn sử dụng API](API-CLIENT.md) để gửi key, mã cài đặt, đọc kết quả và xử lý lỗi.
@@ -71,7 +77,7 @@ Phiên ngừng hoạt động khi quá 15 giây không có cập nhật. Các b�
 ## Kiểm tra
 
 ```powershell
-node --test server.test.mjs flows.test.mjs sharemap.test.mjs
+node --test server.test.mjs flows.test.mjs sharemap.test.mjs web-sessions.test.mjs
 ```
 
 Bài kiểm tra dùng cổng và cơ sở dữ liệu tạm riêng, kiểm tra phân quyền admin/seller, cách ly dữ liệu giữa tài khoản, vòng đời key và chuyển đổi dữ liệu cũ kèm sao lưu.

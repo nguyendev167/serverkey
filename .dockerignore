@@ -10,5 +10,6 @@
 !claim-flow.mjs
 !sharemap.mjs
 !sharemap-protocol.mjs
+!web-sessions.mjs
 !public/
 !public/**

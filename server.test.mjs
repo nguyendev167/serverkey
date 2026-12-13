@@ -24,6 +24,8 @@ test('admin-only provisioning, seller isolation, key lifecycle and account manag
   const origin = line.toString().match(/http:\/\/127\.0\.0\.1:\d+/)[0];
   let cookie = '';
   async function request(path, data, status = 200) {
+    // Successful logins represent independent browser contexts in this fixture.
+    if (path === 'login' && status === 200) cookie = '';
     const res = await fetch(origin + '/api/' + path, {
       method: data ? 'POST' : 'GET', headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json' },
       body: data ? JSON.stringify(data) : undefined
@@ -244,7 +246,7 @@ test('legacy database migrates with backup and preserves ownership and login', a
   assert.equal(result.status, 0, result.stderr);
   t.after(() => rm(dir, { recursive:true, force:true, maxRetries:5, retryDelay:80 }));
   const current = new DatabaseSync(file);
-  assert.equal(current.prepare('PRAGMA user_version').get().user_version, 4);
+  assert.equal(current.prepare('PRAGMA user_version').get().user_version, 5);
   assert.deepEqual({ ...current.prepare('SELECT username, password_hash, role, brand, enabled FROM users').get() }, {
     username:'legacy-owner', password_hash:hash, role:'admin', brand:'Saved brand', enabled:1
   });

@@ -83,6 +83,15 @@ function migrateShortenerServices() {
   }
 }
 
+function migrateWebSessions() {
+  db.exec(`
+    ALTER TABLE sessions ADD COLUMN created INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE sessions ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0;
+    CREATE INDEX sessions_expiry ON sessions(expires);
+    UPDATE sessions SET expires = 0;
+  `);
+}
+
 export function transaction(work) {
   db.exec('BEGIN IMMEDIATE');
   try { const result = work(); db.exec('COMMIT'); return result; }
@@ -119,7 +128,8 @@ if (db.prepare('PRAGMA user_version').get().user_version === 0) {
     }
     db.exec(activitySchema);
     migrateShortenerServices();
-    db.exec('PRAGMA user_version = 4');
+    migrateWebSessions();
+    db.exec('PRAGMA user_version = 5');
   });
 }
 const version = db.prepare('PRAGMA user_version').get().user_version;
@@ -128,11 +138,22 @@ if (version >= 1 && version <= 3) {
   const backupPath = join(directory, prefix + randomUUID() + '.sqlite');
   db.exec("VACUUM INTO '" + backupPath.replaceAll("'", "''") + "'");
   transaction(() => {
-    if (db.prepare('PRAGMA user_version').get().user_version === 4) return;
+    if (db.prepare('PRAGMA user_version').get().user_version === 5) return;
     if (version === 1) db.exec('ALTER TABLE users ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1));');
     if (version <= 2) db.exec(activitySchema);
     migrateShortenerServices();
-    db.exec('PRAGMA user_version = 4;');
+    migrateWebSessions();
+    db.exec('PRAGMA user_version = 5;');
+  });
+}
+
+if (db.prepare('PRAGMA user_version').get().user_version === 4) {
+  const backupPath = join(directory, 'seller.before-web-sessions-' + randomUUID() + '.sqlite');
+  db.exec("VACUUM INTO '" + backupPath.replaceAll("'", "''") + "'");
+  transaction(() => {
+    if (db.prepare('PRAGMA user_version').get().user_version !== 4) return;
+    migrateWebSessions();
+    db.exec('PRAGMA user_version = 5;');
   });
 }
 

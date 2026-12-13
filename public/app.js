@@ -34,12 +34,31 @@ const number = n => Number(n).toLocaleString('vi-VN');
 const feedback = '<div class="feedback" role="status" aria-live="polite"></div>';
 const $ = (query, el = app) => el.querySelector(query);
 let state, seller, brand;
-let toastTimer;
+let toastTimer, sessionTimer;
+function loginLocation() { return adminMode ? '/admin/login.php' : '/seller/login.php'; }
+function scheduleSession(ttl) {
+  const seconds = Number(ttl);
+  if (!Number.isInteger(seconds) || seconds <= 0 || seconds > 3600) return;
+  clearTimeout(sessionTimer);
+  sessionTimer = setTimeout(checkWebSession, seconds * 1000 + 100);
+}
+async function checkWebSession() {
+  if (!seller) return;
+  try {
+    const result = await api('session');
+    if (!result.authenticated) location.replace(loginLocation());
+  } catch { location.replace(loginLocation()); }
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && seller) void checkWebSession();
+});
 
 async function api(action, data) {
   const res = await fetch('/api/' + action, data === undefined ? { cache: 'no-store' } : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
   });
+  scheduleSession(res.headers.get('X-Session-TTL'));
+  if (action === 'logout') clearTimeout(sessionTimer);
   const result = await res.json();
   if (!res.ok) {
     if (res.status === 401 && seller && action !== 'password') location.replace(adminMode ? '/admin/login.php' : '/seller/login.php');
