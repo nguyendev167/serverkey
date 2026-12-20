@@ -134,6 +134,8 @@ input[type=color] { width: 56px; height: 38px; padding: 4px; border: 1px solid v
 .account-search input { width: min(240px,55vw) !important }
 .lead { margin: 4px 0 6px }
 .lead .eyebrow { margin-bottom: 6px }
+.created-keys .section-heading { margin-bottom: 0 }
+.created-keys textarea { min-height: 114px; max-height: 360px; resize: vertical; font-family: ui-monospace,Consolas,monospace; font-size: 13px; line-height: 1.7 }
 .copy-field { display: flex; gap: 8px; min-width: 0 }
 .copy-field > input { flex: 1 }
 .caption { color: #9baec4; font-size: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px }

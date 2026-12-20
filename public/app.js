@@ -272,7 +272,27 @@ function confirmAction(title, message, action) {
     dialog.showModal();
   });
 }
-async function keys() {
+function showCreatedKeys(codes) {
+  const panel = $('#created-keys');
+  panel.hidden = codes.length === 0;
+  if (!codes.length) return;
+  const text = codes.join('\n');
+  $('#created-count').textContent = number(codes.length) + ' key';
+  $('#created-codes').value = text;
+  $('#copy-created').dataset.copy = text;
+  $('#download-created').onclick = () => {
+    const url = URL.createObjectURL(new Blob([text], { type:'text/plain;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'keys-' + new Date().toISOString().replace(/[:.]/g, '-') + '.txt';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+}
+
+async function keys(createdCodes = []) {
   const q = params.get('q') || '', status = params.get('status') || '', source = params.get('source') || '';
   const list = await api('keys?' + params);
   const rows = list.rows.map(r => `<tr><td><input type="checkbox" data-select value="${esc(r.code)}" aria-label="Chọn ${esc(r.code)}" ${r.status === 'revoked' ? 'disabled' : ''}></td>
@@ -292,14 +312,28 @@ async function keys() {
     <form id="create-form" class="stack">${feedback}<div class="toolbar">${field('Package key / nhóm dùng chung','<select><option>Key dùng chung hiện tại · cục bộ</option></select>')}
     ${field('Số lượng','<input type="number" name="quantity" value="1" min="1" max="200" required>')}
     ${field('Thời hạn',`<select name="hours">${options(Object.entries(durationNames),24)}</select>`)}<button class="button" type="submit">${ico('plus')} Tạo key</button></div></form></section>
+    <section class="card stack created-keys" id="created-keys" aria-labelledby="created-title" hidden>
+      <div class="section-heading"><h2 id="created-title">Key vừa tạo</h2><span class="pill active" id="created-count" role="status" aria-live="polite"></span></div>
+      <textarea id="created-codes" aria-label="Danh sách key vừa tạo" readonly rows="5" wrap="off" spellcheck="false"></textarea>
+      <div class="row"><button type="button" class="button" id="copy-created">${ico('copy')} Sao chép</button><button type="button" class="secondary" id="download-created">Tải TXT</button></div>
+    </section>
     <section class="card"><div class="section-heading"><h2>Danh sách key <span class="pill">${number(list.total)}</span></h2><button id="batch" class="danger small-btn" disabled>Thu hồi đã chọn</button></div>
     <div class="table-wrap"><table><thead><tr><th><input id="select-all" type="checkbox" aria-label="Chọn tất cả key trên trang" ${list.rows.some(r=>r.status!=='revoked')?'':'disabled'}></th><th>Key / seller</th><th>Trạng thái</th><th>Thời hạn</th><th>Kích hoạt / hết hạn</th><th>Nguồn</th><th>Thao tác</th></tr></thead><tbody>${rows}</tbody></table></div>
     ${list.rows.length ? '' : `<p class="empty">${q || status || source ? 'Không tìm thấy key phù hợp.' : 'Chưa có key. Tạo key đầu tiên ở biểu mẫu phía trên.'}</p>`}
     <div class="split pager"><span>Trang ${list.page} / ${list.pages}</span><div class="row">${list.page > 1 ? pageLink(list.page-1,'← Trước') : ''}${list.page < list.pages ? pageLink(list.page+1,'Sau →') : ''}</div></div></section>`);
+  showCreatedKeys(createdCodes);
   bindForm('#create-form', async data => {
     const result = await api('create', { quantity:Number(data.get('quantity')), hours:Number(data.get('hours')) });
-    if (q || status || source || list.page > 1) { location.assign(sellerUrl('keys')); return; }
-    await keys(); toast('Đã tạo ' + result.codes.length + ' key.');
+    createdCodes = result.codes;
+    showCreatedKeys(createdCodes);
+    try { await keys(createdCodes); }
+    catch {
+      toast('Đã tạo ' + createdCodes.length + ' key. Chưa tải lại được danh sách, bạn vẫn có thể sao chép hoặc tải TXT.');
+      $('#created-keys').scrollIntoView({ block:'nearest' });
+      return;
+    }
+    toast('Đã tạo ' + createdCodes.length + ' key.');
+    $('#created-keys').scrollIntoView({ block:'nearest' });
   });
   const boxes = [...app.querySelectorAll('[data-select]:enabled')], batch = $('#batch'), all = $('#select-all');
   function updateSelection() {
@@ -313,7 +347,7 @@ async function keys() {
   async function changeKeys(codes, unbind = false) {
     const action = unbind ? 'Gỡ thiết bị' : 'Thu hồi';
     if (!await confirmAction(action + ' key?', unbind ? 'Key có thể kích hoạt lại trên thiết bị mới. Thời hạn giữ nguyên.' : codes.length + ' key sẽ ngừng sử dụng ngay.', action)) return;
-    try { await api(unbind ? 'unbind' : 'revoke', { codes }); await keys(); toast('Đã ' + action.toLowerCase() + '.'); }
+    try { await api(unbind ? 'unbind' : 'revoke', { codes }); await keys(createdCodes); toast('Đã ' + action.toLowerCase() + '.'); }
     catch (e) { toast(e.message); }
   }
   batch.onclick = () => changeKeys(boxes.filter(x=>x.checked).map(x=>x.value));

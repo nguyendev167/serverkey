@@ -27,7 +27,7 @@ Khi nâng cấp từ bản một tài khoản, hệ thống sao lưu SQLite trư
 ## Chức năng
 
 - Tổng quan hiển thị số liệu từ cơ sở dữ liệu cục bộ.
-- Mục Key hỗ trợ tạo, tìm, lọc, phân trang, sao chép, gỡ thiết bị và thu hồi từng key hoặc nhiều key.
+- Mục Key hỗ trợ tạo, tìm, lọc, phân trang, sao chép, gỡ thiết bị và thu hồi từng key hoặc nhiều key. Sau khi tạo, khung **Key vừa tạo** hiện toàn bộ lượt vừa tạo, mỗi key một dòng, kèm số lượng và nút sao chép tất cả hoặc tải file `.txt`. Khung này hiện đầy đủ cả khi danh sách đang lọc hoặc phân trang và chỉ được giữ trong trang đang mở.
 - Mục Link nhận key tạo link dạng `/get.php?s=TENTAIKHOAN`. Người dùng bắt đầu vượt link qua dịch vụ đã cấu hình và quay về bằng cùng trình duyệt để nhận key. Mỗi lượt cấp một key, các lần thử lại cùng lượt trả về key đó.
 - Key mới có dạng `TENTAIKHOAN-day-ABC123XYZ9`, `TENTAIKHOAN-week-ABC123XYZ9` hoặc `TENTAIKHOAN-month-ABC123XYZ9`. Tiền tố là tên tài khoản viết hoa, phần thời hạn viết thường; đuôi có 10 ký tự ngẫu nhiên, gồm chữ hoa và số. Các thời hạn khác dùng nhãn như `6h` hoặc `3day`. Key cũ tiếp tục được tra cứu bình thường.
 - Sau khi vượt link, trang tự hiện màn **Lấy key thành công** với thương hiệu, key và nút sao chép. Trang web không kích hoạt hay gắn thiết bị; thời hạn chỉ bắt đầu khi client xác thực lần đầu qua `POST /api/activate`. Trang kích hoạt bằng trình duyệt đã được bỏ.
