@@ -48,7 +48,7 @@ export function updateKeyDetails(ownerId,data) {
     const hours = data.changeHours ? data.hours : key.hours;
     const expires = data.changeHours && key.activated !== null ? Math.floor(Date.now()/1000) + hours*3600 : key.expires;
     db.prepare('UPDATE keys SET revoked=?,suspended=?,hours=?,expires=?,device=CASE WHEN ? THEN NULL ELSE device END WHERE code=? AND user_id=?')
-      .run(Number(data.state==='revoked'),Number(data.state==='suspended'),hours,expires,Number(data.resetDevice || data.state==='revoked'),key.code,ownerId);
+      .run(Number(data.state==='revoked'),Number(data.state==='suspended'),hours,expires,Number(data.resetDevice),key.code,ownerId);
     return keyDetails(ownerId,key.id);
   });
 }

@@ -37,7 +37,7 @@ const accounts=`
   db.close();`;
 
 test('owned key detail edits enforce state, duration, device and seller isolation',async t=>{
-  const {request}=await fixture(t,accounts);
+  const {request,directory}=await fixture(t,accounts);
   const login=async(username,password)=>(await request('login',{username,password})).cookie;
   const admin=await login('detail-admin','fixture-admin-password');
   const owner=await login('detail-owner','fixture-owner-password');
@@ -84,12 +84,51 @@ test('owned key detail edits enforce state, duration, device and seller isolatio
   const rebound=(await request('activate',{code:codes[0],device:'replacement-fixture-device'})).body;
   assert.equal(rebound.expires,changed.expires);
   const revoked=(await update({state:'revoked'})).body.key;
-  assert.equal(revoked.status,'revoked');assert.equal(revoked.bound,false);
+  assert.equal(revoked.status,'revoked');assert.equal(revoked.bound,true);
+  assert.equal(revoked.activated,changed.activated);assert.equal(revoked.expires,changed.expires);
+  assert.equal(revoked.deviceHint,createHash('sha256').update('replacement-fixture-device').digest('hex').slice(-8));
+  assert.equal((await request('keys?status=revoked',undefined,owner)).body.rows[0].bound,1);
   await request('activate',{code:codes[0],device},'',404);
   await update({state:'allowed'});
-  await request('activate',{code:codes[0],device});
+  await request('activate',{code:codes[0],device},'',409);
+  await request('activate',{code:codes[0],device:'replacement-fixture-device'});
+  const revokedReset=(await update({state:'revoked',resetDevice:true})).body.key;
+  assert.equal(revokedReset.status,'revoked');assert.equal(revokedReset.bound,false);
+  assert.equal(revokedReset.expires,changed.expires);
+  await request('activate',{code:codes[0],device},'',404);
+  await update({state:'allowed'});
+  await request('activate',{code:codes[0],device:'replacement-fixture-device'});
   await request('key/update?user=2',{id:selected.id,state:'suspended',changeHours:false,resetDevice:false},admin);
   assert.equal((await request('key?id='+selected.id,undefined,owner)).body.key.status,'suspended');
+
+  const secondId=listing.find(row=>row.code===codes[1]).id;
+  await request('activate',{code:codes[1],device:'bulk-fixture-device'});
+  const secondBefore=(await request('key?id='+secondId,undefined,owner)).body.key;
+  await request('revoke',{codes},owner);
+  const bulk=(await request('keys?status=revoked',undefined,owner)).body;
+  assert.equal(bulk.rows.length,2);assert.ok(bulk.rows.every(row=>row.bound===1));
+  const secondAfter=(await request('key?id='+secondId,undefined,owner)).body.key;
+  assert.equal(secondAfter.deviceHint,secondBefore.deviceHint);
+  assert.equal(secondAfter.activated,secondBefore.activated);assert.equal(secondAfter.expires,secondBefore.expires);
+  await request('revoke?user=2',{codes:[codes[1]]},admin);
+  assert.equal((await request('key?id='+secondId,undefined,owner)).body.key.bound,true);
+  await request('unbind?user=2',{codes:[codes[1]]},admin);
+  const unboundRevoked=(await request('key?id='+secondId,undefined,owner)).body.key;
+  assert.equal(unboundRevoked.status,'revoked');assert.equal(unboundRevoked.bound,false);
+  await update({id:secondId,state:'allowed'});
+  await request('activate',{code:codes[1],device:'expired-fixture-device'});
+  const expireDb=new DatabaseSync(join(directory,'seller.sqlite'));
+  expireDb.prepare('UPDATE keys SET expires=unixepoch()-60 WHERE code=?').run(codes[1]);expireDb.close();
+  const expired=(await request('key?id='+secondId,undefined,owner)).body.key;
+  assert.equal(expired.status,'expired');assert.equal(expired.bound,true);
+  assert.equal(expired.deviceHint,createHash('sha256').update('expired-fixture-device').digest('hex').slice(-8));
+  assert.equal((await request('keys?status=expired',undefined,owner)).body.rows[0].bound,1);
+  await request('activate',{code:codes[1],device:'expired-fixture-device'},'',404);
+  await request('unbind',{codes:[codes[1]]},owner);
+  const unboundExpired=(await request('key?id='+secondId,undefined,owner)).body.key;
+  assert.equal(unboundExpired.status,'expired');assert.equal(unboundExpired.bound,false);
+  assert.equal(unboundExpired.expires,expired.expires);
+
   assert.equal((await request('keys',undefined,other)).body.rows[0].code,foreign);
   await request('brand',{brand:'ConCak',logo:'',color:'#22aabb'},owner);
   assert.equal((await request('state',undefined,owner)).body.seller.brand,'HNH MOD');

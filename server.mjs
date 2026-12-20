@@ -275,7 +275,7 @@ async function api(req, res, url, data) {
     const codes = [...new Set(data.codes.map(code => string(code, MAX_KEY_LENGTH)))];
     transaction(() => {
       for (const code of codes) {
-        const update = route === 'POST /api/revoke' ? 'revoked = 1, device = NULL' : 'device = NULL';
+        const update = route === 'POST /api/revoke' ? 'revoked = 1' : 'device = NULL';
         check(run('UPDATE keys SET ' + update + ' WHERE code = ? AND user_id = ?', code, owner.id).changes, 'Không tìm thấy key.', 404);
       }
     });

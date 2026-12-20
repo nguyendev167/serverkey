@@ -10,7 +10,7 @@ Trang chi tiết hiển thị thời điểm kích hoạt, thời điểm hết 
 | --- | --- |
 | Cho phép sử dụng | Cho phép xác thực nếu tài khoản đang hoạt động và key còn hạn. Key chưa kích hoạt vẫn cần lần kích hoạt đầu tiên. |
 | Tạm ngưng | Chặn xác thực và các phiên ShareMap của key. Giữ nguyên liên kết thiết bị và thời điểm hết hạn. |
-| Thu hồi | Chặn sử dụng và gỡ thiết bị. Có thể cho phép lại từ trang chi tiết, nhưng key vẫn phải còn hạn hoặc được chỉnh thời gian. |
+| Thu hồi | Chặn sử dụng và giữ nguyên liên kết thiết bị. Có thể cho phép lại từ trang chi tiết, nhưng key vẫn phải còn hạn hoặc được chỉnh thời gian. |
 
 Thời gian vẫn trôi trong lúc tạm ngưng. Bật lại không tự cộng thêm giờ. Chọn cho phép với key đã hết hạn không tự gia hạn.
 
@@ -22,9 +22,13 @@ Thời gian vẫn trôi trong lúc tạm ngưng. Bật lại không tự cộng 
 - Với key chưa kích hoạt, chỉ thay số giờ sẽ được cấp ở lần kích hoạt đầu. Việc lưu trang này không kích hoạt key.
 - Nội dung key đã cấp giữ nguyên. Nếu đổi một key có chữ `day` sang thời hạn khác, chữ trong mã vẫn giữ nguyên. Xem thời hạn thực tế trên server.
 
+Liên kết thiết bị là thông tin riêng với trạng thái sử dụng. Key thu hồi hoặc hết hạn vẫn hiện **Đã gắn thiết bị** và dấu vết thiết bị nếu liên kết còn tồn tại. Nút **Gỡ thiết bị** vẫn dùng được cho key đó.
+
 ## Reset thiết bị
 
-Đánh dấu **Reset thiết bị** để gỡ liên kết hiện có khi lưu. Việc reset giữ nguyên thời điểm hết hạn nếu không chọn đổi giờ. Lần xác thực thành công tiếp theo sẽ gắn với thiết bị gửi yêu cầu.
+Đánh dấu **Reset thiết bị** để gỡ liên kết hiện có khi lưu. Việc reset giữ nguyên thời điểm hết hạn nếu không chọn đổi giờ. Lần xác thực thành công tiếp theo sẽ gắn với thiết bị gửi yêu cầu. Reset không tự bỏ thu hồi hoặc làm key hết hạn có hiệu lực trở lại. Nếu vừa chọn thu hồi vừa đánh dấu reset, server sẽ lưu trạng thái thu hồi và gỡ thiết bị theo lựa chọn rõ ràng này.
+
+Liên kết đã bị phiên bản trước xóa không tự khôi phục sau khi cập nhật. Nếu cần phục hồi các liên kết cũ, phải đối chiếu dữ liệu gốc hoặc bản sao lưu phù hợp.
 
 ## Tên hiển thị
 
