@@ -176,6 +176,7 @@ th { color: #9baec5; font-weight: 650; white-space: nowrap }
 th,td { padding: 12px 8px; border-bottom: 1px solid var(--line) }
 td small { display: block; margin-top: 4px; color: var(--muted) }
 code,.code { font-family: ui-monospace,Consolas,monospace; font-size: 12px; overflow-wrap: anywhere }
+.masked-key { color: #70dbe6; font-weight: 700; white-space: nowrap }
 .empty { text-align: center; color: var(--muted); padding: 28px 8px }
 .pill { display: inline-block; border-radius: 99px; background: #6bb5f71c; color: #98cdfa; padding: 4px 9px; white-space: nowrap; font-size: 11px; font-weight: 700 }
 .pill.active { color: #88e4c6; background: #37d5ab16 }.pill.expired,.pill.revoked { color: #ffb0bc; background: #ed71861a }

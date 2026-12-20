@@ -1,4 +1,4 @@
-import { MAX_KEY_LENGTH } from '/key-format.mjs';
+import { MAX_KEY_LENGTH, KEY_SUFFIX_LENGTH } from '/key-format.mjs';
 
 const app = document.querySelector('#app');
 const params = new URLSearchParams(location.search);
@@ -29,6 +29,7 @@ const icons = {
 };
 const ico = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+const maskedKey = code => '••••' + code.slice(-KEY_SUFFIX_LENGTH);
 const time = seconds => seconds ? new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' }).format(seconds * 1000) : '—';
 const number = n => Number(n).toLocaleString('vi-VN');
 const feedback = '<div class="feedback" role="status" aria-live="polite"></div>';
@@ -295,8 +296,8 @@ function showCreatedKeys(codes) {
 async function keys(createdCodes = []) {
   const q = params.get('q') || '', status = params.get('status') || '', source = params.get('source') || '';
   const list = await api('keys?' + params);
-  const rows = list.rows.map(r => `<tr><td><input type="checkbox" data-select value="${esc(r.code)}" aria-label="Chọn ${esc(r.code)}" ${r.status === 'revoked' ? 'disabled' : ''}></td>
-    <td><code>${esc(r.code)}</code><small>${esc(brand)}</small></td><td><span class="pill ${r.status}">${statusNames[r.status]}</span></td><td>${r.hours} giờ</td>
+  const rows = list.rows.map(r => `<tr><td><input type="checkbox" data-select value="${esc(r.code)}" aria-label="Chọn key ${esc(maskedKey(r.code))}" ${r.status === 'revoked' ? 'disabled' : ''}></td>
+    <td><code class="masked-key">${esc(maskedKey(r.code))}</code><small>${esc(brand)}</small></td><td><span class="pill ${r.status}">${statusNames[r.status]}</span></td><td>${r.hours} giờ</td>
     <td>${time(r.activated)}<small>${time(r.expires)}</small></td><td>${r.source === 'manual' ? 'Tạo thủ công' : 'Link lấy key'}</td>
     <td><div class="row"><button class="secondary small-btn" data-copy="${esc(r.code)}">Sao chép</button><button class="secondary small-btn" data-unbind="${esc(r.code)}" ${r.bound ? '' : 'disabled'}>Gỡ thiết bị</button><button class="danger small-btn" data-revoke="${esc(r.code)}" ${r.status === 'revoked' ? 'disabled' : ''}>Thu hồi</button></div></td></tr>`).join('');
   function pageLink(n, label) {
@@ -635,7 +636,7 @@ async function adminUser() {
   const filter = new URLSearchParams({ user:id, q:params.get('q') || '', status:params.get('status') || '', page:params.get('keypage') || '1' });
   const [detail, list] = await Promise.all([api('admin/user?id=' + encodeURIComponent(id)), api('keys?' + filter)]);
   const user = detail.user, stats = detail.stats;
-  const rows = list.rows.map(key => `<tr><td><code>${esc(key.code)}</code><small>${key.source === 'link' ? 'Link nhận key' : 'Tạo thủ công'}</small></td><td><span class="pill ${key.status}">${statusNames[key.status]}</span></td><td>${key.hours} giờ</td><td>${time(key.activated)}<small>${time(key.expires)}</small></td><td><div class="row"><button class="secondary small-btn" data-copy="${esc(key.code)}">Sao chép</button><button class="secondary small-btn" data-admin-unbind="${esc(key.code)}" ${key.bound ? '' : 'disabled'}>Gỡ thiết bị</button><button class="danger small-btn" data-admin-revoke="${esc(key.code)}" ${key.status === 'revoked' ? 'disabled' : ''}>Thu hồi</button></div></td></tr>`).join('');
+  const rows = list.rows.map(key => `<tr><td><code class="masked-key">${esc(maskedKey(key.code))}</code><small>${key.source === 'link' ? 'Link nhận key' : 'Tạo thủ công'}</small></td><td><span class="pill ${key.status}">${statusNames[key.status]}</span></td><td>${key.hours} giờ</td><td>${time(key.activated)}<small>${time(key.expires)}</small></td><td><div class="row"><button class="secondary small-btn" data-copy="${esc(key.code)}">Sao chép</button><button class="secondary small-btn" data-admin-unbind="${esc(key.code)}" ${key.bound ? '' : 'disabled'}>Gỡ thiết bị</button><button class="danger small-btn" data-admin-revoke="${esc(key.code)}" ${key.status === 'revoked' ? 'disabled' : ''}>Thu hồi</button></div></td></tr>`).join('');
   function keyPage(n, text) {
     const next = new URLSearchParams(params); next.set('keypage', n);
     return `<a class="secondary small-btn" href="/admin/?${esc(next)}">${text}</a>`;
