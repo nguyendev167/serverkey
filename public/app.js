@@ -1,4 +1,5 @@
 import { MAX_KEY_LENGTH, KEY_SUFFIX_LENGTH } from '/key-format.mjs';
+import { APP_BRAND } from '/branding.mjs';
 
 const app = document.querySelector('#app');
 const params = new URLSearchParams(location.search);
@@ -9,8 +10,8 @@ const sections = {
   overview: ['Tổng quan', 'grid'], keys: ['Key', 'key'], getkey: ['Link nhận key', 'link'],
   branding: ['Giao diện menu', 'palette'], account: ['Tài khoản', 'user']
 };
-const titles = { overview: 'Tổng quan', keys: 'Quản lý key', getkey: 'Link lấy key', branding: 'Thương hiệu menu', account: 'Tài khoản', stats:'Thống kê của tôi' };
-const statusNames = { new: 'Chưa kích hoạt', active: 'Đang dùng', expired: 'Hết hạn', revoked: 'Đã thu hồi' };
+const titles = { overview: 'Tổng quan', keys: 'Quản lý key', getkey: 'Link lấy key', branding: 'Thương hiệu menu', account: 'Tài khoản', stats:'Thống kê của tôi', keydetail:'Chi tiết key' };
+const statusNames = { new: 'Chưa kích hoạt', active: 'Đang dùng', expired: 'Hết hạn', revoked: 'Đã thu hồi', suspended:'Tạm ngưng' };
 const durationNames = { 1: '1 giờ', 6: '6 giờ', 12: '12 giờ', 24: '1 ngày · 24 giờ', 72: '3 ngày · 72 giờ', 168: '7 ngày · 168 giờ', 720: '30 ngày · 720 giờ', 744: '31 ngày · 744 giờ' };
 const tab = Object.hasOwn(titles, params.get('tab')) ? params.get('tab') : 'overview';
 const icons = {
@@ -124,7 +125,7 @@ app.addEventListener('click', async event => {
 
 function auth() {
   setTitle(adminMode ? 'Đăng nhập Admin' : 'Đăng nhập Seller');
-  app.innerHTML = `<main class="auth-wrap"><section class="auth-card"><header class="auth-head"><img class="auth-logo" src="/logo.gif" width="84" height="84" alt="TD MOD"><div class="eyebrow">KEY CENTER &nbsp;<b>4.8.1</b></div><h1>${adminMode ? 'ADMIN LOGIN' : 'LOGIN'}</h1><p><span class="dot"></span>${adminMode ? 'Đăng nhập trang quản trị' : 'Quản lý bản quyền của bạn'}</p></header>
+  app.innerHTML = `<main class="auth-wrap"><section class="auth-card"><header class="auth-head"><img class="auth-logo" src="/logo.gif" width="84" height="84" alt="HNH MOD"><div class="eyebrow">KEY CENTER &nbsp;<b>4.8.1</b></div><h1>${adminMode ? 'ADMIN LOGIN' : 'LOGIN'}</h1><p><span class="dot"></span>${adminMode ? 'Đăng nhập trang quản trị' : 'Quản lý bản quyền của bạn'}</p></header>
   <form class="stack auth-form" id="auth">${feedback}
   ${field('Tên đăng nhập', `<span class="fieldbox">${ico('user')}<input name="username" required minlength="2" maxlength="48" placeholder="Tên tài khoản" autocomplete="username" autocapitalize="none" spellcheck="false"></span>`)}
   ${secretField('Mật khẩu', 'password', 'Nhập mật khẩu', 'current-password')}
@@ -138,10 +139,10 @@ function auth() {
 }
 
 function shell(content) {
-  const title = adminMode ? (params.has('user') ? 'Chi tiết tài khoản' : 'Quản trị hệ thống') : titles[tab];
+  const title = adminMode ? (params.has('key') ? 'Chi tiết key' : params.has('user') ? 'Chi tiết tài khoản' : 'Quản trị hệ thống') : titles[tab];
   setTitle(title);
   const nav = (seller.role === 'admin' ? `<a href="/admin/" ${adminMode ? 'class="active" aria-current="page"' : ''}>${ico('shield')}Quản trị hệ thống</a>` : '')
-    + Object.entries(sections).map(([id, [label, icon]]) => `<a href="${sellerUrl(id)}" ${!adminMode && id === tab ? 'class="active" aria-current="page"' : ''}>${ico(icon)}${label}</a>`).join('');
+    + Object.entries(sections).map(([id, [label, icon]]) => `<a href="${sellerUrl(id)}" ${!adminMode && (id === tab || id === 'keys' && tab === 'keydetail') ? 'class="active" aria-current="page"' : ''}>${ico(icon)}${label}</a>`).join('');
   app.innerHTML = `<div class="shell"><button class="scrim" aria-label="Đóng menu"></button>
   <aside class="sidebar" id="sidebar"><div class="split"><a class="identity" href="${adminMode ? '/admin/' : sellerUrl()}"><span class="monogram">K</span><span><strong>${adminMode ? 'Admin Center' : 'Seller Center'}</strong><small>${esc(brand)}</small></span></a><button class="icon-button close-menu" aria-label="Đóng điều hướng">${ico('close')}</button></div><nav class="nav" aria-label="Điều hướng seller">${nav}</nav><button id="logout" class="secondary logout">${ico('logout')} Đăng xuất</button></aside>
   <main class="workspace"><header class="topbar"><div class="row"><button class="icon-button open-menu" aria-controls="sidebar" aria-expanded="false" aria-label="Mở điều hướng">${ico('menu')}</button><h1>${title}</h1></div><a class="account-pill" href="${sellerUrl('account')}"><span class="avatar">${esc(seller.username.charAt(0).toUpperCase())}</span><span>${esc(seller.username)}</span></a></header>
@@ -273,6 +274,50 @@ function confirmAction(title, message, action) {
     dialog.showModal();
   });
 }
+function keyDetailUrl(id, ownerId) {
+  const query = new URLSearchParams(params);
+  query.set('key', id);
+  if (adminMode) {
+    query.set('user', ownerId);
+    return '/admin/?' + query;
+  }
+  query.set('tab', 'keydetail');
+  return '/seller/index.php?' + query;
+}
+
+async function keyDetail() {
+  const scope = new URLSearchParams();
+  if (adminMode || params.has('user')) scope.set('user', params.get('user') || seller.id);
+  const lookup = new URLSearchParams(scope);
+  lookup.set('id', params.get('key') || '');
+  const { key, owner } = await api('key?' + lookup);
+  const back = new URLSearchParams(params);
+  back.delete('key');
+  if (!adminMode) back.set('tab', 'keys');
+  const backUrl = (adminMode ? '/admin/?' : '/seller/index.php?') + back;
+  shell(`<a class="secondary key-back" href="${esc(backUrl)}">← Danh sách key</a>
+    <section class="card stack key-detail-card"><div class="split"><div><div class="eyebrow">KEY #${key.id} · ${esc(owner.brand || owner.username)}</div><h2 class="key-detail-code masked-key">${esc(maskedKey(key.code))}</h2></div><span class="pill ${esc(key.status)}">${esc(statusNames[key.status])}</span></div>
+    <dl class="facts key-facts"><div><dt>Kích hoạt</dt><dd>${time(key.activated)}</dd></div><div><dt>Hết hạn</dt><dd>${time(key.expires)}</dd></div><div><dt>Thiết bị</dt><dd>${key.bound ? 'Đã gắn · …' + esc(key.deviceHint) : 'Chưa gắn'}</dd></div></dl>
+    <form id="key-detail-form" class="stack">${feedback}
+      ${field('Trạng thái', `<select name="state">${options([['allowed','Cho phép sử dụng'],['suspended','Tạm ngưng'],['revoked','Thu hồi']],key.state)}</select>`)}
+      <label class="row"><input type="checkbox" name="changeHours"> Đổi thời gian sử dụng</label>
+      ${field(key.activated ? 'Thời gian còn lại tính từ lúc lưu (giờ)' : 'Thời hạn tính từ lần kích hoạt đầu (giờ)', `<input type="number" name="hours" min="1" max="8760" value="${key.hours}" disabled>`)}
+      <label class="row"><input type="checkbox" name="resetDevice"> Reset thiết bị</label>
+      <button type="submit" class="button">Lưu thay đổi</button>
+    </form>
+  </section>`);
+  const form = $('#key-detail-form');
+  form.elements.changeHours.onchange = () => {
+    form.elements.hours.disabled = !form.elements.changeHours.checked;
+    form.elements.hours.required = form.elements.changeHours.checked;
+  };
+  bindForm('#key-detail-form', async data => {
+    await api('key/update?' + scope, {id:key.id,state:data.get('state'),changeHours:data.has('changeHours'),hours:Number(data.get('hours')),resetDevice:data.has('resetDevice')});
+    await keyDetail();
+    toast('Đã lưu thay đổi key.');
+  });
+}
+
 function showCreatedKeys(codes) {
   const panel = $('#created-keys');
   panel.hidden = codes.length === 0;
@@ -297,9 +342,9 @@ async function keys(createdCodes = []) {
   const q = params.get('q') || '', status = params.get('status') || '', source = params.get('source') || '';
   const list = await api('keys?' + params);
   const rows = list.rows.map(r => `<tr><td><input type="checkbox" data-select value="${esc(r.code)}" aria-label="Chọn key ${esc(maskedKey(r.code))}" ${r.status === 'revoked' ? 'disabled' : ''}></td>
-    <td><code class="masked-key">${esc(maskedKey(r.code))}</code><small>${esc(brand)}</small></td><td><span class="pill ${r.status}">${statusNames[r.status]}</span></td><td>${r.hours} giờ</td>
+    <td><code class="masked-key">${esc(maskedKey(r.code))}</code><small>#${r.id} · ${esc(brand)}</small></td><td><span class="pill ${r.status}">${statusNames[r.status]}</span><small>${r.bound ? 'Đã gắn thiết bị' : 'Chưa gắn'}</small></td><td>${r.hours} giờ</td>
     <td>${time(r.activated)}<small>${time(r.expires)}</small></td><td>${r.source === 'manual' ? 'Tạo thủ công' : 'Link lấy key'}</td>
-    <td><div class="row"><button class="secondary small-btn" data-copy="${esc(r.code)}">Sao chép</button><button class="secondary small-btn" data-unbind="${esc(r.code)}" ${r.bound ? '' : 'disabled'}>Gỡ thiết bị</button><button class="danger small-btn" data-revoke="${esc(r.code)}" ${r.status === 'revoked' ? 'disabled' : ''}>Thu hồi</button></div></td></tr>`).join('');
+    <td><div class="row"><a class="secondary small-btn" href="${esc(keyDetailUrl(r.id))}">Chi tiết</a><button class="secondary small-btn" data-copy="${esc(r.code)}">Sao chép</button><button class="secondary small-btn" data-unbind="${esc(r.code)}" ${r.bound ? '' : 'disabled'}>Gỡ thiết bị</button><button class="danger small-btn" data-revoke="${esc(r.code)}" ${r.status === 'revoked' ? 'disabled' : ''}>Thu hồi</button></div></td></tr>`).join('');
   function pageLink(n, label) {
     const next = new URLSearchParams(params); next.set('page', n);
     return `<a class="secondary small-btn" href="?${esc(next)}">${label}</a>`;
@@ -434,7 +479,7 @@ async function sharing() {
 function branding() {
   const remote = seller.logo.startsWith('data:') ? '' : seller.logo;
   shell(`<div class="grid"><section class="card stack"><h2>Menu của ${esc(brand)}</h2><form id="brand-form" class="stack">${feedback}
-    ${field('Tên hiển thị trong menu',`<input name="brand" maxlength="64" value="${esc(seller.brand)}" placeholder="Seller">`)}
+    ${field('Tên hiển thị trong menu',`<input name="brand" maxlength="64" value="${esc(seller.brand)}" placeholder="HNH MOD">`)}
     ${field('Ảnh / logo từ web',`<input name="url" type="url" value="${esc(remote)}" placeholder="https://.../logo.png">`)}
     ${field('Hoặc tải ảnh lên','<input type="file" name="image" accept="image/png,image/jpeg,image/webp"><span class="fieldnote">PNG, JPEG hoặc WebP, tối đa 1 MB.</span>')}
     ${field('Màu menu của seller',`<span class="row"><input type="color" name="color" value="${esc(seller.color)}"><output id="hex">${esc(seller.color.toUpperCase())}</output></span>`)}
@@ -443,7 +488,7 @@ function branding() {
   const form = $('#brand-form'), file = form.elements.image, url = form.elements.url;
   let source = seller.logo, revision = 0, loading = Promise.resolve();
   function preview() {
-    $('#preview-name').textContent = form.elements.brand.value.trim() || 'Seller';
+    $('#preview-name').textContent = form.elements.brand.value.trim() || APP_BRAND;
     $('.brand-preview').style.setProperty('--swatch', form.elements.color.value);
     $('#hex').textContent = form.elements.color.value.toUpperCase();
     const img = $('#preview-logo');
@@ -515,7 +560,7 @@ function claimSuccess(share, code) {
 
 function resetPage() {
   setTitle('Reset Key');
-  app.innerHTML = `<main class="auth-wrap"><section class="auth-card public-card"><header class="split"><div class="public-brand"><img src="/logo.gif" alt=""><span>TD MOD<b class="accent">.</b><small class="eyebrow">Key Center</small></span></div><div class="eyebrow public-mode"><i class="dot"></i> Reset Key</div></header>
+  app.innerHTML = `<main class="auth-wrap"><section class="auth-card public-card"><header class="split"><div class="public-brand"><img src="/logo.gif" alt=""><span>HNH MOD<b class="accent">.</b><small class="eyebrow">Key Center</small></span></div><div class="eyebrow public-mode"><i class="dot"></i> Reset Key</div></header>
     <div class="public-head"><div class="key-emblem">${ico('key')}</div><h1>Reset <span>Key</span></h1><p>Đặt lại thiết bị mới. Thời hạn giữ nguyên.</p></div>
     <form id="public-form" class="stack">${feedback}
     ${field('Key của bạn', `<span class="fieldbox">${ico('key')}<input name="code" placeholder="Nhập key đang sử dụng" required maxlength="${MAX_KEY_LENGTH}" autocomplete="off" autocapitalize="characters" spellcheck="false"></span>`)}
@@ -596,7 +641,7 @@ async function publicPage() {
   });
 }
 async function refresh() {
-  state = await api('state'); seller = state.seller; brand = seller?.brand || 'Seller';
+  state = await api('state'); seller = state.seller; brand = seller?.brand || APP_BRAND;
 }
 async function admin() {
   if (seller.role !== 'admin') {
@@ -604,6 +649,7 @@ async function admin() {
     app.innerHTML = `<main class="auth-wrap"><section class="auth-card stack"><h1>Trang quản trị</h1><p>Tài khoản này chưa có quyền quản trị.</p><a class="button" href="/seller/">Về trang seller</a></section></main>`;
     return;
   }
+  if (params.has('key')) { await keyDetail(); return; }
   if (params.has('user')) { await adminUser(); return; }
   const query = params.get('q') || '';
   const [list, summary] = await Promise.all([
@@ -636,7 +682,7 @@ async function adminUser() {
   const filter = new URLSearchParams({ user:id, q:params.get('q') || '', status:params.get('status') || '', page:params.get('keypage') || '1' });
   const [detail, list] = await Promise.all([api('admin/user?id=' + encodeURIComponent(id)), api('keys?' + filter)]);
   const user = detail.user, stats = detail.stats;
-  const rows = list.rows.map(key => `<tr><td><code class="masked-key">${esc(maskedKey(key.code))}</code><small>${key.source === 'link' ? 'Link nhận key' : 'Tạo thủ công'}</small></td><td><span class="pill ${key.status}">${statusNames[key.status]}</span></td><td>${key.hours} giờ</td><td>${time(key.activated)}<small>${time(key.expires)}</small></td><td><div class="row"><button class="secondary small-btn" data-copy="${esc(key.code)}">Sao chép</button><button class="secondary small-btn" data-admin-unbind="${esc(key.code)}" ${key.bound ? '' : 'disabled'}>Gỡ thiết bị</button><button class="danger small-btn" data-admin-revoke="${esc(key.code)}" ${key.status === 'revoked' ? 'disabled' : ''}>Thu hồi</button></div></td></tr>`).join('');
+  const rows = list.rows.map(key => `<tr><td><code class="masked-key">${esc(maskedKey(key.code))}</code><small>#${key.id} · ${key.source === 'link' ? 'Link nhận key' : 'Tạo thủ công'}</small></td><td><span class="pill ${key.status}">${statusNames[key.status]}</span><small>${key.bound ? 'Đã gắn thiết bị' : 'Chưa gắn'}</small></td><td>${key.hours} giờ</td><td>${time(key.activated)}<small>${time(key.expires)}</small></td><td><div class="row"><a class="secondary small-btn" href="${esc(keyDetailUrl(key.id,user.id))}">Chi tiết</a><button class="secondary small-btn" data-copy="${esc(key.code)}">Sao chép</button><button class="secondary small-btn" data-admin-unbind="${esc(key.code)}" ${key.bound ? '' : 'disabled'}>Gỡ thiết bị</button><button class="danger small-btn" data-admin-revoke="${esc(key.code)}" ${key.status === 'revoked' ? 'disabled' : ''}>Thu hồi</button></div></td></tr>`).join('');
   function keyPage(n, text) {
     const next = new URLSearchParams(params); next.set('keypage', n);
     return `<a class="secondary small-btn" href="/admin/?${esc(next)}">${text}</a>`;
@@ -645,7 +691,7 @@ async function adminUser() {
     <section class="stats" aria-label="Thống kê tài khoản">${[['Tổng key','total',''],['Đang sử dụng','active','green'],['Chưa kích hoạt','new','blue'],['Đã hết hạn','expired','amber']].map(([label,key,color])=>`<div class="stat ${color}">${label}<b>${number(stats[key])}</b></div>`).join('')}</section>
     <section class="card stack"><h2>Cài đặt tài khoản</h2><form id="edit-user" class="stack">${feedback}<div class="grid">
       ${field('Tên đăng nhập',`<input name="username" value="${esc(user.username)}" required minlength="2" maxlength="48" autocomplete="off" autocapitalize="none" spellcheck="false">`)}
-      ${field('Tên hiển thị menu',`<input name="brand" value="${esc(user.brand)}" maxlength="64" placeholder="Seller">`)}
+      ${field('Tên hiển thị menu',`<input name="brand" value="${esc(user.brand)}" maxlength="64" placeholder="HNH MOD">`)}
       ${field('Đặt mật khẩu mới', '<input type="password" name="password" minlength="8" maxlength="256" placeholder="Để trống để giữ mật khẩu hiện tại" autocomplete="new-password">')}
       ${field('Key dùng được (giờ)',`<input type="number" name="hours" value="${user.hours}" min="1" max="8760" required>`)}
       ${field('URL logo',`<input type="url" name="logo" maxlength="2048" value="${esc(user.logo.startsWith('data:') ? '' : user.logo)}" placeholder="Để trống để giữ logo hiện tại">`)}
@@ -692,7 +738,7 @@ async function start() {
     await admin(); return;
   }
   if (page === '/seller/login.php' || page === '/' || page === '/seller/') history.replaceState(null, '', sellerUrl(tab));
-  await ({ overview, keys, getkey:sharing, branding, account, stats:statisticsPage })[tab]();
+  await ({ overview, keys, getkey:sharing, branding, account, keydetail:keyDetail, stats:statisticsPage })[tab]();
 }
 start().catch(e => {
   app.innerHTML = `<main class="auth-wrap"><section class="auth-card stack"><h1>Không thể mở trang</h1><p>${esc(e.message)}</p><a class="button" href="">Thử lại</a></section></main>`;

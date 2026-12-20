@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { VUOTLINK } from './providers.mjs';
+import { APP_BRAND, normalizeBrand } from './public/branding.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 export const directory = resolve(process.env.KEY_CENTER_DATA || join(root, 'data'));
@@ -92,6 +93,22 @@ function migrateWebSessions() {
   `);
 }
 
+function migrateKeyDetails() {
+  db.exec(`
+    ALTER TABLE keys ADD COLUMN suspended INTEGER NOT NULL DEFAULT 0 CHECK(suspended IN (0,1));
+    CREATE TABLE key_metadata (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT NOT NULL UNIQUE REFERENCES keys(code) ON DELETE CASCADE
+    );
+    INSERT INTO key_metadata(code) SELECT code FROM keys ORDER BY rowid;
+  `);
+  const rename = db.prepare('UPDATE users SET brand=? WHERE id=?');
+  for (const user of db.prepare('SELECT id,brand,username FROM users').all()) {
+    const brand = normalizeBrand(user.brand) || (normalizeBrand(user.username) !== user.username ? APP_BRAND : '');
+    if (brand !== user.brand) rename.run(brand,user.id);
+  }
+}
+
 export function transaction(work) {
   db.exec('BEGIN IMMEDIATE');
   try { const result = work(); db.exec('COMMIT'); return result; }
@@ -129,7 +146,8 @@ if (db.prepare('PRAGMA user_version').get().user_version === 0) {
     db.exec(activitySchema);
     migrateShortenerServices();
     migrateWebSessions();
-    db.exec('PRAGMA user_version = 5');
+    migrateKeyDetails();
+    db.exec('PRAGMA user_version = 6');
   });
 }
 const version = db.prepare('PRAGMA user_version').get().user_version;
@@ -138,12 +156,13 @@ if (version >= 1 && version <= 3) {
   const backupPath = join(directory, prefix + randomUUID() + '.sqlite');
   db.exec("VACUUM INTO '" + backupPath.replaceAll("'", "''") + "'");
   transaction(() => {
-    if (db.prepare('PRAGMA user_version').get().user_version === 5) return;
+    if (db.prepare('PRAGMA user_version').get().user_version === 6) return;
     if (version === 1) db.exec('ALTER TABLE users ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1));');
     if (version <= 2) db.exec(activitySchema);
     migrateShortenerServices();
     migrateWebSessions();
-    db.exec('PRAGMA user_version = 5;');
+    migrateKeyDetails();
+    db.exec('PRAGMA user_version = 6;');
   });
 }
 
@@ -153,7 +172,18 @@ if (db.prepare('PRAGMA user_version').get().user_version === 4) {
   transaction(() => {
     if (db.prepare('PRAGMA user_version').get().user_version !== 4) return;
     migrateWebSessions();
-    db.exec('PRAGMA user_version = 5;');
+    migrateKeyDetails();
+    db.exec('PRAGMA user_version = 6;');
+  });
+}
+
+if (db.prepare('PRAGMA user_version').get().user_version === 5) {
+  const backupPath = join(directory, 'seller.before-key-details-' + randomUUID() + '.sqlite');
+  db.exec("VACUUM INTO '" + backupPath.replaceAll("'", "''") + "'");
+  transaction(() => {
+    if (db.prepare('PRAGMA user_version').get().user_version !== 5) return;
+    migrateKeyDetails();
+    db.exec('PRAGMA user_version = 6;');
   });
 }
 

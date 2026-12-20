@@ -65,7 +65,7 @@ test('admin-only provisioning, seller isolation, key lifecycle and account manag
   await request('admin/users', { username:'forbidden', password:'forbidden-password' }, 403);
   await request('login', { ...account, admin:true }, 403);
   const fresh = await request('state');
-  assert.deepEqual(fresh.stats, { total: 0, new: 0, active: 0, expired: 0, revoked: 0, claims: 0 });
+  assert.deepEqual(fresh.stats, { total: 0, new: 0, active: 0, expired: 0, revoked: 0, suspended: 0, claims: 0 });
   assert.equal(fresh.seller.sharing, false);
   assert.equal(fresh.seller.brand, '');
   assert.equal(fresh.seller.logo, '');
@@ -246,7 +246,7 @@ test('legacy database migrates with backup and preserves ownership and login', a
   assert.equal(result.status, 0, result.stderr);
   t.after(() => rm(dir, { recursive:true, force:true, maxRetries:5, retryDelay:80 }));
   const current = new DatabaseSync(file);
-  assert.equal(current.prepare('PRAGMA user_version').get().user_version, 5);
+  assert.equal(current.prepare('PRAGMA user_version').get().user_version, 6);
   assert.deepEqual({ ...current.prepare('SELECT username, password_hash, role, brand, enabled FROM users').get() }, {
     username:'legacy-owner', password_hash:hash, role:'admin', brand:'Saved brand', enabled:1
   });

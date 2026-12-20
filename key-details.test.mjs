@@ -1,0 +1,127 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawn,spawnSync} from 'node:child_process';
+import {once} from 'node:events';
+import {mkdtemp,rm,readdir} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {createHash} from 'node:crypto';
+import {DatabaseSync} from 'node:sqlite';
+
+async function fixture(t, seed) {
+  const directory=await mkdtemp(join(tmpdir(),'keycenter-detail-test-'));
+  const seeded=spawnSync(process.execPath,['--input-type=module','-e',seed],{cwd:import.meta.dirname,env:{...process.env,KEY_CENTER_DATA:directory},encoding:'utf8',windowsHide:true});
+  assert.equal(seeded.status,0,seeded.stderr);
+  let proc,exited;
+  const stop=async()=>{if(proc?.exitCode===null)proc.kill();if(exited)await exited;};
+  t.after(async()=>{await stop();await rm(directory,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
+  const start=async()=>{
+    proc=spawn(process.execPath,['server.mjs'],{cwd:import.meta.dirname,env:{...process.env,KEY_CENTER_DATA:directory,HOST:'127.0.0.1',PORT:'0',APP_ORIGIN:''},windowsHide:true});
+    exited=once(proc,'exit');
+    const [line]=await Promise.race([once(proc.stdout,'data'),exited.then(()=>{throw Error('Fixture did not start');})]);
+    return line.toString().match(/http:\/\/127\.0\.0\.1:\d+/)[0];
+  };
+  let origin=await start();
+  const request=async(path,body,cookie='',expected=200)=>{
+    const res=await fetch(origin+'/api/'+path,{method:body===undefined?'GET':'POST',headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
+    const data=await res.json();assert.equal(res.status,expected,JSON.stringify(data));
+    return {body:data,cookie:(res.headers.get('set-cookie')||'').split(';')[0]};
+  };
+  return {directory,request,restart:async()=>{await stop();origin=await start();}};
+}
+const accounts=`
+  const {db,createUser}=await import('./store.mjs');
+  createUser('detail-admin','fixture-admin-password','admin');
+  createUser('detail-owner','fixture-owner-password');
+  createUser('detail-other','fixture-other-password');
+  db.close();`;
+
+test('owned key detail edits enforce state, duration, device and seller isolation',async t=>{
+  const {request}=await fixture(t,accounts);
+  const login=async(username,password)=>(await request('login',{username,password})).cookie;
+  const admin=await login('detail-admin','fixture-admin-password');
+  const owner=await login('detail-owner','fixture-owner-password');
+  const other=await login('detail-other','fixture-other-password');
+  const {codes}= (await request('create',{quantity:2,hours:24},owner)).body;
+  const foreign=(await request('create',{quantity:1,hours:24},other)).body.codes[0];
+  const listing=(await request('keys',undefined,owner)).body.rows;
+  const selected=listing.find(row=>row.code===codes[0]);
+  assert.ok(Number.isSafeInteger(selected.id));
+  const foreignId=(await request('keys',undefined,other)).body.rows[0].id;
+  await request('key?id='+selected.id,undefined,'',401);
+  await request('key?id='+foreignId,undefined,owner,404);
+  await request('key?id='+selected.id+'&user=2',undefined,other,403);
+  const update=(data,cookie=owner,status=200)=>request('key/update',{id:selected.id,state:'allowed',changeHours:false,resetDevice:false,...data},cookie,status);
+  await update({id:foreignId,state:'revoked'},owner,404);
+  await request('key?id='+selected.id,undefined,admin,404);
+  assert.equal((await request('key?id='+selected.id+'&user=2',undefined,admin)).body.key.code,codes[0]);
+  await update({state:'invalid'},owner,400);
+  await update({changeHours:true,hours:0},owner,400);
+  await update({changeHours:true,hours:8761},owner,400);
+  await update({changeHours:true,hours:1.5},owner,400);
+  await update({resetDevice:'true'},owner,400);
+  const initial=(await update({changeHours:true,hours:48})).body.key;
+  assert.equal(initial.hours,48);assert.equal(initial.expires,null);assert.equal(initial.activated,null);assert.equal(initial.code,codes[0]);
+  const device='detail-fixture-device-001';
+  const activation=(await request('activate',{code:codes[0],device})).body;
+  assert.ok(Math.abs(activation.expires-Math.floor(Date.now()/1000)-48*3600)<=2);
+  const active=(await request('key?id='+selected.id,undefined,owner)).body.key;
+  assert.equal(active.status,'active');assert.equal(active.bound,true);
+  assert.equal(active.deviceHint,createHash('sha256').update(device).digest('hex').slice(-8));
+  assert.equal('device' in active,false);
+  const map=(await request('sharemap/sessions',{key:codes[0],device})).body;
+  const paused=(await update({state:'suspended'})).body.key;
+  assert.equal(paused.status,'suspended');assert.equal(paused.expires,active.expires);assert.equal(paused.bound,true);
+  await request('activate',{code:codes[0],device},'',403);
+  await request('sharemap/state?code='+map.code,undefined,'',404);
+  assert.equal((await request('keys?status=suspended',undefined,owner)).body.total,1);
+  assert.equal((await request('state',undefined,owner)).body.stats.suspended,1);
+  const allowed=(await update({})).body.key;
+  assert.equal(allowed.status,'active');assert.equal(allowed.expires,active.expires);
+  const changed=(await update({changeHours:true,hours:3,resetDevice:true})).body.key;
+  assert.equal(changed.bound,false);assert.equal(changed.activated,active.activated);
+  assert.ok(Math.abs(changed.expires-Math.floor(Date.now()/1000)-3*3600)<=2);
+  const rebound=(await request('activate',{code:codes[0],device:'replacement-fixture-device'})).body;
+  assert.equal(rebound.expires,changed.expires);
+  const revoked=(await update({state:'revoked'})).body.key;
+  assert.equal(revoked.status,'revoked');assert.equal(revoked.bound,false);
+  await request('activate',{code:codes[0],device},'',404);
+  await update({state:'allowed'});
+  await request('activate',{code:codes[0],device});
+  await request('key/update?user=2',{id:selected.id,state:'suspended',changeHours:false,resetDevice:false},admin);
+  assert.equal((await request('key?id='+selected.id,undefined,owner)).body.key.status,'suspended');
+  assert.equal((await request('keys',undefined,other)).body.rows[0].code,foreign);
+  await request('brand',{brand:'ConCak',logo:'',color:'#22aabb'},owner);
+  assert.equal((await request('state',undefined,owner)).body.seller.brand,'HNH MOD');
+});
+
+test('schema 5 upgrade preserves keys, sessions and IDs and renames old display branding',async t=>{
+  const seed=`
+    const {db,createUser,transaction}=await import('./store.mjs');
+    const {insertKeys}=await import('./keys.mjs');
+    const id=createUser('migration-owner','fixture-migration-password','admin');
+    db.prepare('UPDATE users SET brand=? WHERE id=?').run('CONCAK',id);
+    const user=db.prepare('SELECT * FROM users WHERE id=?').get(id);
+    transaction(()=>insertKeys(user,2,24,'manual'));
+    db.prepare('INSERT INTO sessions(id,user_id,expires,created,last_seen) VALUES(?,?,unixepoch()+900,unixepoch(),unixepoch())').run('fixture-session-hash',id);
+    db.exec('DROP TABLE key_metadata; ALTER TABLE keys DROP COLUMN suspended; PRAGMA user_version=5');
+    db.close();`;
+  const {directory,request,restart}=await fixture(t,seed);
+  const login=await request('login',{username:'migration-owner',password:'fixture-migration-password'});
+  assert.equal((await request('state',undefined,login.cookie)).body.seller.brand,'HNH MOD');
+  const first=(await request('keys',undefined,login.cookie)).body.rows;
+  assert.equal(first.length,2);assert.ok(first.every(row=>Number.isSafeInteger(row.id)));
+  const names=(await readdir(directory)).filter(name=>name.startsWith('seller.before-key-details-'));
+  assert.equal(names.length,1);
+  const backup=new DatabaseSync(join(directory,names[0]),{readOnly:true});
+  assert.equal(backup.prepare('PRAGMA user_version').get().user_version,5);
+  assert.equal(backup.prepare('SELECT brand FROM users').get().brand,'CONCAK');
+  assert.equal(backup.prepare('SELECT count(*) AS n FROM keys').get().n,2);backup.close();
+  const db=new DatabaseSync(join(directory,'seller.sqlite'));
+  assert.equal(db.prepare('SELECT count(*) AS n FROM sessions WHERE id=?').get('fixture-session-hash').n,1);
+  db.exec('VACUUM');db.close();
+  await restart();
+  const after=(await request('keys',undefined,login.cookie)).body.rows;
+  assert.deepEqual(after.map(row=>[row.id,row.code]),first.map(row=>[row.id,row.code]));
+  assert.deepEqual((await readdir(directory)).filter(name=>name.startsWith('seller.before-key-details-')),names);
+});

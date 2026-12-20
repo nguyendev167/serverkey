@@ -180,6 +180,16 @@ code,.code { font-family: ui-monospace,Consolas,monospace; font-size: 12px; over
 .empty { text-align: center; color: var(--muted); padding: 28px 8px }
 .pill { display: inline-block; border-radius: 99px; background: #6bb5f71c; color: #98cdfa; padding: 4px 9px; white-space: nowrap; font-size: 11px; font-weight: 700 }
 .pill.active { color: #88e4c6; background: #37d5ab16 }.pill.expired,.pill.revoked { color: #ffb0bc; background: #ed71861a }
+.pill.suspended { color: #f3cf87; background: #e6b64e1c }
+.key-back { justify-self: start; width: fit-content }
+.key-detail-card { width: 100%; max-width: 760px; gap: 22px }
+.key-detail-code { font-family: ui-monospace,Consolas,monospace; margin-top: 9px; font-size: 21px; letter-spacing: -.02em }
+.key-detail-card .eyebrow { overflow-wrap: anywhere }
+.key-detail-card .split { align-items: start; flex-wrap: wrap }
+.key-facts { margin: 0 }
+.key-facts div { padding: 16px 0 }
+.key-detail-card form > .button { width: 100%; min-height: 48px; margin-top: 9px }
+.key-detail-card input:disabled { opacity: .5 }
 .small-btn { min-height: 31px; padding: 5px 8px; font-size: 12px }
 .pager { margin-top: 13px; color: var(--muted); font-size: 12px }
 .brand-preview { background: #101a2a; border: 1px solid var(--swatch,#2dd4a6); border-radius: 15px; padding: 22px; margin-top: 15px }

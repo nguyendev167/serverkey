@@ -118,7 +118,7 @@ test('version 4 session upgrade backs up data, expires old cookies and is idempo
   const seed=spawnSync(process.execPath,['--input-type=module','-e',`
     const {db,createUser}=await import('./store.mjs');
     const id=createUser('upgraded-admin','fixture-migration-password','admin');
-    db.exec('DROP INDEX sessions_expiry; ALTER TABLE sessions DROP COLUMN last_seen; ALTER TABLE sessions DROP COLUMN created; PRAGMA user_version=4');
+    db.exec('DROP TABLE key_metadata; ALTER TABLE keys DROP COLUMN suspended; DROP INDEX sessions_expiry; ALTER TABLE sessions DROP COLUMN last_seen; ALTER TABLE sessions DROP COLUMN created; PRAGMA user_version=4');
     db.prepare('INSERT INTO sessions VALUES(?,?,?)').run('${digest('a'.repeat(64))}',id,Math.floor(Date.now()/1000)+43200);
     db.prepare('INSERT INTO keys(code,user_id,source,hours,created) VALUES(?,?,?,24,unixepoch())').run('LEGACY-day-AB12CD34EF',id,'manual');
     db.close();`],{cwd:import.meta.dirname,env:{...process.env,KEY_CENTER_DATA:directory},encoding:'utf8',windowsHide:true});
@@ -139,7 +139,7 @@ test('version 4 session upgrade backs up data, expires old cookies and is idempo
   assert.equal((await current.request('keys',undefined,login.cookie)).body.total,1);
   assert.deepEqual((await readdir(directory)).filter(name=>name.startsWith('seller.before-web-sessions-')),first);
   const db=new DatabaseSync(join(directory,'seller.sqlite'));
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version,5);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version,6);
   db.close();
   t.after(()=>rm(directory,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
 });

@@ -5,7 +5,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, transaction, passwordHash, createUser } from './store.mjs';
 import { MAX_KEY_LENGTH, keyLookupCandidates } from './public/key-format.mjs';
-import { insertKeys } from './keys.mjs';
+import { insertKeys, keyStatusSQL as statusSQL, keyDetails, updateKeyDetails } from './keys.mjs';
+import { normalizeBrand } from './public/branding.mjs';
 import { recordActivity, statistics, statisticsCsv } from './statistics.mjs';
 import { shortenerSettings, saveShortener, createShortLink, addShortenerService } from './shortener.mjs';
 import { flowUser, pendingClaim, startClaim, finishClaim } from './claim-flow.mjs';
@@ -27,7 +28,6 @@ const get = (sql, ...args) => db.prepare(sql).get(...args);
 const digest = value => createHash('sha256').update(value).digest('hex');
 const now = () => Math.floor(Date.now() / 1000);
 const durations = [1, 6, 12, 24, 72, 168, 720, 744];
-const statusSQL = "CASE WHEN revoked = 1 THEN 'revoked' WHEN expires <= unixepoch() THEN 'expired' WHEN activated IS NULL THEN 'new' ELSE 'active' END";
 const authenticate = (password, seller) => timingSafeEqual(Buffer.from(passwordHash(password, seller.salt), 'hex'), Buffer.from(seller.password_hash, 'hex'));
 
 function check(condition, message, status = 400) {
@@ -51,14 +51,14 @@ function visitorId(req, res, create = false) {
 }
 function sellerView(row) {
   const { id, username, role, enabled, created, brand, logo, color, sharing, hours } = row;
-  return { id, username, role, enabled: Boolean(enabled), created, brand, logo, color, sharing: Boolean(sharing), hours,
+  return { id, username, role, enabled: Boolean(enabled), created, brand:normalizeBrand(brand), logo, color, sharing: Boolean(sharing), hours,
     sharePath: sharing ? '/get.php?s=' + encodeURIComponent(username) : '' };
 }
 function stats(userId) {
   const filter = userId === undefined ? '' : ' WHERE user_id = ?';
   const values = userId === undefined ? [] : [userId];
   const rows = db.prepare('SELECT ' + statusSQL + ' AS status, count(*) AS n FROM keys' + filter + ' GROUP BY 1').all(...values);
-  const counts = { total: 0, active: 0, new: 0, expired: 0, revoked: 0 };
+  const counts = { total: 0, active: 0, new: 0, expired: 0, revoked: 0, suspended: 0 };
   for (const row of rows) { counts.total += row.n; counts[row.status] = row.n; }
   counts.claims = get("SELECT count(*) AS n FROM keys" + filter + (filter ? ' AND ' : ' WHERE ') + "source = 'link' AND created >= ?", ...values, now() - 7 * 86400).n;
   return counts;
@@ -80,7 +80,7 @@ function listKeys(userId, params) {
   const total = get('SELECT count(*) AS n FROM keys' + filter, ...values).n;
   const pages = Math.max(1, Math.ceil(total / 20));
   const page = Math.max(1, Math.min(pages, Math.floor(Number(params.get('page'))) || 1));
-  const rows = db.prepare('SELECT code, source, hours, created, activated, expires, (device IS NOT NULL) AS bound, ' + statusSQL + ' AS status FROM keys' + filter + ' ORDER BY created DESC, rowid DESC LIMIT 20 OFFSET ?').all(...values, (page - 1) * 20);
+  const rows = db.prepare('SELECT (SELECT id FROM key_metadata WHERE key_metadata.code=keys.code) AS id, code, source, hours, created, activated, expires, (device IS NOT NULL) AS bound, ' + statusSQL + ' AS status FROM keys' + filter + ' ORDER BY created DESC, rowid DESC LIMIT 20 OFFSET ?').all(...values, (page - 1) * 20);
   return { rows, total, page, pages };
 }
 function userId(value) {
@@ -151,7 +151,7 @@ async function api(req, res, url, data) {
     const ticket = url.searchParams.get('ticket');
     const shared = ticket ? flowUser(ticket, visitorId(req, res)) : lookupSharedUser(url.searchParams, data);
     check(shared, 'Link nhận key chưa bật hoặc đã hết hiệu lực.', 404);
-    if (req.method === 'GET') return { brand: shared.brand || shared.username, logo: shared.logo, hours: shared.hours, ready:shortenerSettings(shared.id).ready, pending:pendingClaim(shared, visitorId(req, res)) };
+    if (req.method === 'GET') return { brand: normalizeBrand(shared.brand || shared.username), logo: shared.logo, hours: shared.hours, ready:shortenerSettings(shared.id).ready, pending:pendingClaim(shared, visitorId(req, res)) };
     const origin = publicUrl?.origin || url.origin;
     return startClaim(shared, visitorId(req, res, true), origin);
   }
@@ -163,6 +163,7 @@ async function api(req, res, url, data) {
       if (key) break;
     }
     check(key && !['revoked', 'expired'].includes(key.status), 'Key không tồn tại, đã hết hạn hoặc đã bị thu hồi.', 404);
+    check(key.status !== 'suspended', 'Key đang tạm ngưng.', 403);
     check(get('SELECT 1 FROM users WHERE id = ? AND enabled = 1', key.user_id), 'Tài khoản cấp key đang bị khóa.', 403);
     const code = key.code;
     if (route === 'POST /api/reset') {
@@ -219,7 +220,7 @@ async function api(req, res, url, data) {
     if (route === 'POST /api/admin/update') {
       const user = findUser(data.id);
       const username = string(data.username, 48).trim();
-      const brand = string(data.brand, 64).trim();
+      const brand = normalizeBrand(string(data.brand, 64).trim());
       const logo = validLogo(data.logo);
       const color = string(data.color, 7);
       check(username.length >= 2 && /^#[0-9a-f]{6}$/i.test(color), 'Tên đăng nhập hoặc màu menu không hợp lệ.');
@@ -244,6 +245,8 @@ async function api(req, res, url, data) {
     check(false, 'Không tìm thấy chức năng.', 404);
   }
   const owner = selectedUser(row, url.searchParams);
+  if (route === 'GET /api/key') return { key:keyDetails(owner.id,url.searchParams.get('id')),owner:{id:owner.id,username:owner.username,brand:normalizeBrand(owner.brand)||normalizeBrand(owner.username)} };
+  if (route === 'POST /api/key/update') return { key:updateKeyDetails(owner.id,data) };
   if (route === 'GET /api/statistics' || route === 'GET /api/statistics.csv') {
     const days = Number(url.searchParams.get('days') || 30);
     check([7,30,90].includes(days), 'Chọn khoảng thời gian 7, 30 hoặc 90 ngày.');
@@ -286,7 +289,7 @@ async function api(req, res, url, data) {
       run('UPDATE users SET sharing = ?, hours = ? WHERE id = ?', Number(data.enabled), data.hours, owner.id);
     });
   } else if (route === 'POST /api/brand') {
-    const brand = string(data.brand, 64).trim(), color = string(data.color, 7);
+    const brand = normalizeBrand(string(data.brand, 64).trim()), color = string(data.color, 7);
     check(/^#[0-9a-f]{6}$/i.test(color), 'Màu không hợp lệ.');
     run('UPDATE users SET brand = ?, logo = ?, color = ? WHERE id = ?', brand, validLogo(data.logo), color, owner.id);
   } else if (route === 'POST /api/password') {
@@ -303,7 +306,7 @@ async function api(req, res, url, data) {
 
 const assets = new Map([
   ['/app.js', 'text/javascript; charset=utf-8'], ['/key-format.mjs', 'text/javascript; charset=utf-8'],
-  ['/style.css', 'text/css; charset=utf-8'], ['/logo.gif', 'image/gif'],
+  ['/branding.mjs', 'text/javascript; charset=utf-8'], ['/style.css', 'text/css; charset=utf-8'], ['/logo.gif', 'image/gif'],
   ['/sharemap/viewer.js', 'text/javascript; charset=utf-8'], ['/sharemap/style.css', 'text/css; charset=utf-8'],
   ['/sharemap/map.png', 'image/png'],
   ['/sharemap/js/app-v12.js', 'text/javascript; charset=utf-8'], ['/sharemap/css/style-v12.css', 'text/css; charset=utf-8']

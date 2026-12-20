@@ -164,7 +164,7 @@ test('version 3 migration keeps each stored token with its endpoint', async () =
   db.exec("VACUUM INTO '"+filename.replaceAll("'","''")+"'");
   const previous=new DatabaseSync(filename);
   const before=previous.prepare('SELECT user_id,endpoint,token,response_path FROM shortener_config ORDER BY user_id').all();
-  previous.exec('DROP TABLE shortener_services; ALTER TABLE shortener_config DROP COLUMN service_id; ALTER TABLE claim_flows DROP COLUMN config_key; DROP INDEX sessions_expiry; ALTER TABLE sessions DROP COLUMN last_seen; ALTER TABLE sessions DROP COLUMN created; PRAGMA user_version=3;');
+  previous.exec('DROP TABLE shortener_services; ALTER TABLE shortener_config DROP COLUMN service_id; ALTER TABLE claim_flows DROP COLUMN config_key; DROP TABLE key_metadata; ALTER TABLE keys DROP COLUMN suspended; DROP INDEX sessions_expiry; ALTER TABLE sessions DROP COLUMN last_seen; ALTER TABLE sessions DROP COLUMN created; PRAGMA user_version=3;');
   previous.close();
   const upgrade=()=>spawnSync(process.execPath,['--input-type=module','-e','const {db}=await import(process.argv[1]);db.close();',new URL('./store.mjs',import.meta.url).href],{
     env:{...process.env,KEY_CENTER_DATA:directory},encoding:'utf8',windowsHide:true
@@ -172,7 +172,7 @@ test('version 3 migration keeps each stored token with its endpoint', async () =
   const result=upgrade();
   assert.equal(result.status,0,result.stderr);
   const migrated=new DatabaseSync(filename);
-  assert.equal(migrated.prepare('PRAGMA user_version').get().user_version,5);
+  assert.equal(migrated.prepare('PRAGMA user_version').get().user_version,6);
   assert.deepEqual(migrated.prepare('SELECT user_id,endpoint,token,response_path FROM shortener_config ORDER BY user_id').all(),before);
   assert.equal(migrated.prepare('SELECT service_id FROM shortener_config WHERE user_id=?').get(builtinId).service_id,'vuotlink');
   const custom=migrated.prepare('SELECT service_id FROM shortener_config WHERE user_id=?').get(customId).service_id;

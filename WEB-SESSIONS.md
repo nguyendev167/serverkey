@@ -41,7 +41,7 @@ Stateful được chọn cho web quản trị vì có yêu cầu thu hồi phiê
 
 ## Khi cập nhật
 
-Schema tăng từ phiên bản 4 lên 5. Server sao lưu SQLite hiện có vào `seller.before-web-sessions-<id>.sqlite` trước khi thêm dữ liệu thời điểm tạo và hoạt động của phiên.
+Dữ liệu phiên web được thêm ở bước nâng schema 4 lên 5. Schema hiện tại là 6 và giữ các quy tắc phiên này. Server sao lưu SQLite hiện có vào `seller.before-web-sessions-<id>.sqlite` trước khi thêm dữ liệu thời điểm tạo và hoạt động của phiên.
 
 Phiên cũ được đánh dấu hết hiệu lực vì chưa có thời điểm tạo để áp dụng giới hạn mới. Người đang đăng nhập cần đăng nhập lại một lần sau cập nhật. Tài khoản, mật khẩu, key và cấu hình dịch vụ được giữ nguyên. Chạy nâng cấp lại không tạo thêm bản sao lưu cho cùng bước đã hoàn thành.
 

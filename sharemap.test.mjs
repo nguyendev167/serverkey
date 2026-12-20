@@ -137,6 +137,7 @@ test('sharemap HTTP lifecycle, publisher isolation and revocation', { timeout: 3
   await t.test('key/account changes invalidate reads and writes immediately', async () => {
     for (const [sql, restore, args] of [
       ["UPDATE keys SET revoked=1 WHERE code=?", "UPDATE keys SET revoked=0 WHERE code=?", [key]],
+      ["UPDATE keys SET suspended=1 WHERE code=?", "UPDATE keys SET suspended=0 WHERE code=?", [key]],
       ["UPDATE keys SET expires=unixepoch()-1 WHERE code=?", "UPDATE keys SET expires=unixepoch()+86400 WHERE code=?", [key]],
       ["UPDATE users SET enabled=0 WHERE id=1", "UPDATE users SET enabled=1 WHERE id=1", []],
     ]) {

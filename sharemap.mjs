@@ -44,16 +44,16 @@ function authorizedKey(data) {
     key = statement('SELECT k.*, u.enabled FROM keys k JOIN users u ON u.id = k.user_id WHERE k.code = ?').get(candidate);
     if (key) break;
   }
-  check(key && key.enabled && !key.revoked && key.activated !== null && key.expires > seconds(), 'Cần key đã kích hoạt và còn hiệu lực.', 403);
+  check(key && key.enabled && !key.revoked && !key.suspended && key.activated !== null && key.expires > seconds(), 'Cần key đã kích hoạt và còn hiệu lực.', 403);
   check(key.device === hash(data.device), 'Key chưa gắn với thiết bị này.', 403);
   return key;
 }
 function session(shareCode) {
   const row = statement(`SELECT s.*, k.expires AS key_expires, k.device AS key_device,
-    k.revoked, u.enabled FROM sharemap_sessions s
+    k.revoked, k.suspended, u.enabled FROM sharemap_sessions s
     JOIN keys k ON k.code = s.key_code JOIN users u ON u.id = k.user_id
     WHERE s.code = ?`).get(code(shareCode));
-  check(row && row.enabled && !row.revoked && row.key_device === row.device_hash &&
+  check(row && row.enabled && !row.revoked && !row.suspended && row.key_device === row.device_hash &&
     row.expires > seconds() && row.key_expires > seconds(), 'Mã chia sẻ không còn hoạt động.', 404);
   if (Date.now() - (row.updated ?? row.created * 1000) > LEASE_MS) {
     statement('DELETE FROM sharemap_sessions WHERE code=?').run(row.code);
